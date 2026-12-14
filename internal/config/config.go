@@ -14,16 +14,16 @@ import (
 
 // Server is the Control Server configuration.
 type Server struct {
-	Addr        string         `toml:"addr"`
-	DataDir     string         `toml:"data_dir"`
-	Database    DatabaseConfig `toml:"database"`
-	LogLevel    string         `toml:"log_level"`
-	PublicURL   string         `toml:"public_url"`
-	TLS         TLSConfig      `toml:"tls"`
-	Artifacts   ArtifactsCfg   `toml:"artifacts"`
-	OIDC        *OIDCConfig    `toml:"oidc"`
-	Webhook     WebhookCfg     `toml:"webhook"`
-	Scheduler   SchedulerCfg   `toml:"scheduler"`
+	Addr      string         `toml:"addr"`
+	DataDir   string         `toml:"data_dir"`
+	Database  DatabaseConfig `toml:"database"`
+	LogLevel  string         `toml:"log_level"`
+	PublicURL string         `toml:"public_url"`
+	TLS       TLSConfig      `toml:"tls"`
+	Artifacts ArtifactsCfg   `toml:"artifacts"`
+	OIDC      *OIDCConfig    `toml:"oidc"`
+	Webhook   WebhookCfg     `toml:"webhook"`
+	Scheduler SchedulerCfg   `toml:"scheduler"`
 }
 
 // DatabaseConfig selects the backing store.
@@ -83,18 +83,26 @@ type RemoteStorageCfg struct {
 // OIDCConfig enables OpenID Connect login. A misconfigured OIDC section
 // must never silently fall back to anonymous access; Load validates it.
 type OIDCConfig struct {
-	IssuerURL    string `toml:"issuer_url"`
-	ClientID     string `toml:"client_id"`
-	ClientSecret string `toml:"client_secret"`
-	RedirectURL  string `toml:"redirect_url"`
-	Scopes       []string
-	UsernameKey  string `toml:"username_key"`
-	GroupsKey    string `toml:"groups_key"`
+	IssuerURL    string   `toml:"issuer_url"`
+	ClientID     string   `toml:"client_id"`
+	ClientSecret string   `toml:"client_secret"`
+	RedirectURL  string   `toml:"redirect_url"`
+	Scopes       []string `toml:"scopes"`
+	UsernameKey  string   `toml:"username_key"`
+	GroupsKey    string   `toml:"groups_key"`
 	// AllowedDomains restricts logins to users whose email ends with one of
 	// these domains (optional).
 	AllowedDomains []string `toml:"allowed_domains"`
-	// AllowSignup grants role to first-time OIDC logins (default developer).
+	// AllowSignup grants a role to first-time OIDC logins.
 	AllowSignup bool `toml:"allow_signup"`
+	// DefaultRole is assigned to first-time OIDC logins when no role mapping
+	// matches. It may be viewer or developer (never admin/maintainer).
+	DefaultRole string `toml:"default_role"`
+	// RoleMapping maps identity-provider groups to ForgeCI roles. The highest
+	// matching role wins on every login, so removing a user from a group
+	// demotes them again on their next sign-in. Manually assigned roles are
+	// left alone for users that match no group.
+	RoleMapping map[string]string `toml:"role_mapping"`
 }
 
 // WebhookCfg holds global webhook settings.
@@ -117,22 +125,27 @@ type SchedulerCfg struct {
 
 // Runner is the Runner (forgerun) configuration.
 type Runner struct {
-	ControlURL   string          `toml:"control_url"`
-	APIKey       string          `toml:"api_key"`   // optional; normally persisted in the state file after pairing
-	PairToken    string          `toml:"pair_token"`
-	Labels       []string        `toml:"labels"`
-	Arch         string          `toml:"arch"`
-	Capabilities []string        `toml:"capabilities"`
-	Workdir      string          `toml:"workdir"`
-	StateFile    string          `toml:"state_file"`
-	MaxParallel  int             `toml:"max_parallel"`
-	Name         string          `toml:"name"`
-	OCI          RunnerOCIConfig `toml:"oci"`
-	PollSeconds  int             `toml:"poll_seconds"`
-	HeartbeatSeconds int         `toml:"heartbeat_seconds"`
-	JobTimeoutSeconds int        `toml:"job_timeout_seconds"`
-	LogLevel     string          `toml:"log_level"`
-	TLS          RunnerTLS       `toml:"tls"`
+	ControlURL   string   `toml:"control_url"`
+	APIKey       string   `toml:"api_key"` // optional; normally persisted in the state file after pairing
+	PairToken    string   `toml:"pair_token"`
+	Labels       []string `toml:"labels"`
+	Arch         string   `toml:"arch"`
+	Capabilities []string `toml:"capabilities"`
+	Workdir      string   `toml:"workdir"`
+	StateFile    string   `toml:"state_file"`
+	// CacheDir holds per-user build caches that are mounted at /cache in the
+	// build container. Each user gets an isolated subdirectory. Defaults to
+	// <workdir>/cache.
+	CacheDir          string          `toml:"cache_dir"`
+	CacheDisabled     bool            `toml:"cache_disabled"`
+	MaxParallel       int             `toml:"max_parallel"`
+	Name              string          `toml:"name"`
+	OCI               RunnerOCIConfig `toml:"oci"`
+	PollSeconds       int             `toml:"poll_seconds"`
+	HeartbeatSeconds  int             `toml:"heartbeat_seconds"`
+	JobTimeoutSeconds int             `toml:"job_timeout_seconds"`
+	LogLevel          string          `toml:"log_level"`
+	TLS               RunnerTLS       `toml:"tls"`
 }
 
 // RunnerTLS configures HTTPS verification for the runner client.
@@ -181,10 +194,10 @@ func LoadServer(path string) (*Server, error) {
 		LogLevel:  "info",
 		Artifacts: ArtifactsCfg{Provider: "local", LocalDir: "data/artifacts", RetentionDays: 90},
 		Scheduler: SchedulerCfg{
-			LeaseSeconds:               300,
-			HeartbeatSeconds:           15,
-			RunnerOfflineAfterSeconds:  60,
-			QueuePollSeconds:           2,
+			LeaseSeconds:              300,
+			HeartbeatSeconds:          15,
+			RunnerOfflineAfterSeconds: 60,
+			QueuePollSeconds:          2,
 		},
 	}
 	cfg.Database.Driver = "sqlite"
@@ -274,6 +287,25 @@ func (c *Server) validate() error {
 		if len(c.OIDC.Scopes) == 0 {
 			c.OIDC.Scopes = []string{"openid", "profile", "email"}
 		}
+		if c.OIDC.UsernameKey == "" {
+			c.OIDC.UsernameKey = "preferred_username"
+		}
+		if c.OIDC.GroupsKey == "" {
+			c.OIDC.GroupsKey = "groups"
+		}
+		if c.OIDC.DefaultRole == "" {
+			c.OIDC.DefaultRole = "developer"
+		}
+		if c.OIDC.DefaultRole != "viewer" && c.OIDC.DefaultRole != "developer" {
+			return fmt.Errorf("oidc.default_role must be viewer or developer (got %q)", c.OIDC.DefaultRole)
+		}
+		for group, role := range c.OIDC.RoleMapping {
+			switch role {
+			case "viewer", "developer", "maintainer", "admin":
+			default:
+				return fmt.Errorf("oidc.role_mapping[%q]: unknown role %q", group, role)
+			}
+		}
 	}
 	if c.Scheduler.LeaseSeconds <= 0 {
 		c.Scheduler.LeaseSeconds = 300
@@ -357,6 +389,8 @@ func LoadRunner(path string) (*Runner, error) {
 	envStr("FORGERUN_WORKDIR", &cfg.Workdir)
 	envStr("FORGERUN_NAME", &cfg.Name)
 	envStr("FORGERUN_STATE_FILE", &cfg.StateFile)
+	envStr("FORGERUN_CACHE_DIR", &cfg.CacheDir)
+	envBool("FORGERUN_CACHE_DISABLED", &cfg.CacheDisabled)
 	envInt("FORGERUN_MAX_PARALLEL", &cfg.MaxParallel)
 	envInt("FORGERUN_POLL_SECONDS", &cfg.PollSeconds)
 	envInt("FORGERUN_HEARTBEAT_SECONDS", &cfg.HeartbeatSeconds)
@@ -395,6 +429,9 @@ func LoadRunner(path string) (*Runner, error) {
 	}
 	if cfg.StateFile == "" {
 		cfg.StateFile = filepath.Join(cfg.Workdir, "runner-state.json")
+	}
+	if cfg.CacheDir == "" {
+		cfg.CacheDir = filepath.Join(cfg.Workdir, "cache")
 	}
 	if cfg.OCI.CPUs <= 0 {
 		cfg.OCI.CPUs = 2

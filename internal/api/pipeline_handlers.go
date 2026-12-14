@@ -318,6 +318,7 @@ func (s *Server) jobSpecFromJob(job *db.Job, leaseExpires time.Time) (*runnerJob
 		Env:            job.Env,
 		Params:         job.Params,
 		Artifacts:      artifacts,
+		CacheScope:     job.CreatedBy,
 		TimeoutSeconds: timeout,
 		LeaseExpiresAt: leaseExpires,
 	}
@@ -350,6 +351,7 @@ type runnerJobSpec struct {
 	Params         map[string]string  `json:"params"`
 	Attachments    []runnerAttachment `json:"attachments"`
 	Artifacts      []string           `json:"artifacts,omitempty"`
+	CacheScope     string             `json:"cache_scope,omitempty"`
 	TimeoutSeconds int                `json:"timeout_seconds"`
 	LeaseExpiresAt time.Time          `json:"lease_expires_at"`
 }

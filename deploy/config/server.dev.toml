@@ -1,0 +1,25 @@
+# ForgeCI control server — development configuration.
+# `make dev` starts forgecid with this file.
+
+addr = "127.0.0.1:8080"
+data_dir = "./data"
+log_level = "debug"
+public_url = "http://127.0.0.1:8080"
+
+[database]
+driver = "sqlite"
+path = "./data/forgeci.db"
+
+[scheduler]
+lease_seconds = 120
+heartbeat_seconds = 2
+runner_offline_after_seconds = 20
+queue_poll_seconds = 1
+
+[artifacts]
+provider = "local"
+local_dir = "./data/artifacts"
+retention_days = 30
+
+[webhook]
+enabled = true

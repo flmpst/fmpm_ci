@@ -18,15 +18,15 @@ type recipeRequest struct {
 }
 
 type recipeResponse struct {
-	ID          string          `json:"id"`
-	Name        string          `json:"name"`
-	Version     string          `json:"version"`
-	Description string          `json:"description"`
-	Arch        string          `json:"arch"`
-	Content     string          `json:"content"`
-	OwnerID     string          `json:"owner_id"`
-	CreatedAt   interface{}     `json:"created_at"`
-	Parsed      interface{}     `json:"parsed,omitempty"`
+	ID          string      `json:"id"`
+	Name        string      `json:"name"`
+	Version     string      `json:"version"`
+	Description string      `json:"description"`
+	Arch        string      `json:"arch"`
+	Content     string      `json:"content"`
+	OwnerID     string      `json:"owner_id"`
+	CreatedAt   interface{} `json:"created_at"`
+	Parsed      interface{} `json:"parsed,omitempty"`
 	// Validation is only present on the validate endpoint.
 	Validation *validateResult `json:"validation,omitempty"`
 }
@@ -158,18 +158,16 @@ func (s *Server) handleUpdateRecipe(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "recipe name/version are immutable; create a new recipe version instead")
 		return
 	}
-	// Delete + recreate keeps unique constraints simple and portable.
-	if err := s.store.DeleteRecipe(rec.ID); err != nil {
+	// Update in place: the recipe ID is referenced by pipelines, so deleting
+	// and recreating would silently orphan them. Name/version stay immutable.
+	if err := s.store.UpdateRecipe(rec.ID, parsed.Description(), parsed.DefaultArch(), req.Content); err != nil {
 		writeError(w, http.StatusInternalServerError, "update recipe: %v", err)
 		return
 	}
-	updated, err := s.store.CreateRecipe(parsed.Name(), parsed.Version(), parsed.Description(), parsed.DefaultArch(), req.Content, rec.OwnerID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "update recipe: %v", err)
-		return
-	}
-	_ = updated
-	writeJSON(w, http.StatusOK, toRecipeResponse(updated))
+	rec.Description = parsed.Description()
+	rec.Arch = parsed.DefaultArch()
+	rec.Content = req.Content
+	writeJSON(w, http.StatusOK, toRecipeResponse(rec))
 }
 
 func (s *Server) handleDeleteRecipe(w http.ResponseWriter, r *http.Request) {

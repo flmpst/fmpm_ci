@@ -320,11 +320,10 @@ func (r *Runner) executeJob(ctx context.Context, spec *runnerproto.JobSpec) {
 	}
 
 	fail := func(err error) {
-		cause := context.Cause(ctx)
-		switch {
-		case errors.Is(cause, errCanceled), cause != nil && errors.Is(cause, context.Canceled):
+		switch failureStatus(ctx) {
+		case "cancelled":
 			finish("cancelled", "")
-		case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(cause, context.DeadlineExceeded):
+		case "timeout":
 			finish("timeout", "job exceeded its time limit")
 		default:
 			finish("failed", err.Error())
@@ -360,6 +359,16 @@ func (r *Runner) executeJob(ctx context.Context, spec *runnerproto.JobSpec) {
 	for _, d := range []string{srcDir, buildDir, pkgDir} {
 		if err := os.MkdirAll(d, 0o750); err != nil {
 			fail(fmt.Errorf("create workspace dir: %w", err))
+			return
+		}
+	}
+
+	// --- per-user build cache ---
+	cacheDir := ""
+	if !r.cfg.CacheDisabled {
+		cacheDir = filepath.Join(r.cfg.CacheDir, cacheScope(spec.CacheScope))
+		if err := os.MkdirAll(cacheDir, 0o750); err != nil {
+			fail(fmt.Errorf("create build cache: %w", err))
 			return
 		}
 	}
@@ -410,6 +419,14 @@ func (r *Runner) executeJob(ctx context.Context, spec *runnerproto.JobSpec) {
 		"PKGREL":    fmt.Sprintf("%d", parsed.Package.Release),
 		"HOME":      "/tmp",
 	}
+	if cacheDir != "" {
+		logBuf.Add("prepare", "info", "build cache enabled: /cache (isolated per user)")
+		env["CACHE_DIR"] = "/cache"
+		env["XDG_CACHE_HOME"] = "/cache"
+		env["CCACHE_DIR"] = "/cache/ccache"
+		env["GOCACHE"] = "/cache/go-build"
+		env["GOMODCACHE"] = "/cache/go-mod"
+	}
 	for k, v := range target.Env {
 		env[k] = v
 	}
@@ -423,6 +440,10 @@ func (r *Runner) executeJob(ctx context.Context, spec *runnerproto.JobSpec) {
 		logBuf.Add("build", "error", "recipe produced no build commands")
 		fail(errors.New("recipe has no build commands"))
 		return
+	}
+	mounts := []oci.Mount{{Source: jobDir, Target: "/workspace"}}
+	if cacheDir != "" {
+		mounts = append(mounts, oci.Mount{Source: cacheDir, Target: "/cache"})
 	}
 	var runErr error
 	for _, st := range stages {
@@ -447,7 +468,7 @@ func (r *Runner) executeJob(ctx context.Context, spec *runnerproto.JobSpec) {
 			CPUs:         r.cfg.OCI.CPUs,
 			MemoryMB:     r.cfg.OCI.MemoryMB,
 			PidsLimit:    r.cfg.OCI.PidsLimit,
-			Mounts:       []oci.Mount{{Source: jobDir, Target: "/workspace"}},
+			Mounts:       mounts,
 			ReadOnlyRoot: true,
 			Stdout:       logBuf.Writer(st.Name, "info"),
 			Stderr:       logBuf.Writer(st.Name, "error"),
@@ -485,6 +506,20 @@ func (r *Runner) executeJob(ctx context.Context, spec *runnerproto.JobSpec) {
 	finish("success", "")
 }
 
+// failureStatus classifies why a job stopped. Cancellation is checked via the
+// context cause so it wins over a deadline that may also be set.
+func failureStatus(ctx context.Context) string {
+	cause := context.Cause(ctx)
+	switch {
+	case errors.Is(cause, errCanceled), errors.Is(cause, context.Canceled):
+		return "cancelled"
+	case errors.Is(cause, context.DeadlineExceeded), errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return "timeout"
+	default:
+		return "failed"
+	}
+}
+
 func (r *Runner) setStatus(ctx context.Context, jobID, status, stage, errMsg string) {
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -517,8 +552,8 @@ func (r *Runner) fetchSources(ctx context.Context, jobDir, srcDir string, parsed
 		if name == "" {
 			name = sourceName(src.URL)
 		}
-		dest := filepath.Join(jobDir, "downloads", filepath.FromSlash(name))
-		if !inside(jobDir, dest) {
+		dest, ok := safeJoin(filepath.Join(jobDir, "downloads"), name)
+		if !ok {
 			return fmt.Errorf("source %d has an unsafe filename %q", i, name)
 		}
 		logs.Add("prepare", "info", fmt.Sprintf("fetching source %s", src.URL))
@@ -547,8 +582,8 @@ func (r *Runner) placeAttachments(ctx context.Context, jobDir string, spec *runn
 		if target == "" {
 			target = a.Name
 		}
-		dest := filepath.Join(jobDir, filepath.FromSlash(target))
-		if !inside(jobDir, dest) {
+		dest, ok := safeJoin(jobDir, target)
+		if !ok {
 			if a.Required {
 				return fmt.Errorf("attachment %q has an unsafe path %q", a.Name, target)
 			}
@@ -640,6 +675,7 @@ func (r *Runner) download(ctx context.Context, rawURL, dest, wantSHA string, ski
 
 // downloadClient returns the HTTP client used for source downloads.
 func (r *Runner) downloadClient() *http.Client { return http.DefaultClient }
+
 // collectArtifacts uploads files matching the pipeline's globs.
 func (r *Runner) collectArtifacts(ctx context.Context, jobDir string, spec *runnerproto.JobSpec, logs *LogBuffer) (int, error) {
 	seen := map[string]bool{}
@@ -773,6 +809,49 @@ func inside(root, p string) bool {
 		return true
 	}
 	return strings.HasPrefix(p, root+string(filepath.Separator))
+}
+
+// safeJoin joins a user-supplied relative path under root, rejecting absolute
+// paths, traversal segments, backslashes and NUL bytes.
+func safeJoin(root, rel string) (string, bool) {
+	if rel == "" || strings.ContainsRune(rel, 0) || strings.ContainsRune(rel, '\\') {
+		return "", false
+	}
+	rel = filepath.FromSlash(rel)
+	if filepath.IsAbs(rel) || (len(rel) > 1 && rel[1] == ':') {
+		return "", false
+	}
+	clean := filepath.Clean(rel)
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return filepath.Join(root, clean), true
+}
+
+// cacheScope turns the job's user identifier into a safe, stable directory
+// name. The hash suffix prevents collisions between distinct identifiers
+// that sanitize to the same text (e.g. "a/b" and "a_b").
+func cacheScope(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		raw = "anonymous"
+	}
+	var b strings.Builder
+	for _, r := range raw {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			b.WriteRune(r)
+		}
+		if b.Len() >= 32 {
+			break
+		}
+	}
+	prefix := b.String()
+	if prefix == "" {
+		prefix = "user"
+	}
+	sum := sha256.Sum256([]byte(raw))
+	return prefix + "-" + hex.EncodeToString(sum[:8])
 }
 
 func containerName(jobID, stage string) string {

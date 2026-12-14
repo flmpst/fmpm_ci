@@ -30,8 +30,8 @@ func (s *Store) CreatePairToken(id, tokenHash, label, createdBy string, expiresA
 
 func scanPairToken(row scanner) (*PairToken, error) {
 	var (
-		pt               PairToken
-		ca, ea           string
+		pt                PairToken
+		ca, ea            string
 		usedAt, revokedAt sql.NullString
 	)
 	err := row.Scan(&pt.ID, &pt.TokenHash, &pt.Label, &pt.CreatedBy, &ca, &ea, &usedAt, &revokedAt)
@@ -134,9 +134,9 @@ const runnerCols = `id, name, api_key_hash, labels, arch, capabilities, status, 
 
 func scanRunner(row scanner) (*Runner, error) {
 	var (
-		r           Runner
-		lj, cj, hb  string
-		createdAt   string
+		r          Runner
+		lj, cj, hb string
+		createdAt  string
 	)
 	err := row.Scan(&r.ID, &r.Name, &r.APIKeyHash, &lj, &r.Arch, &cj, &r.Status, &hb, &createdAt)
 	if errors.Is(err, sql.ErrNoRows) {

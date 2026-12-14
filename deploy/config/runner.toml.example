@@ -1,0 +1,39 @@
+# ForgeCI runner — production example.
+# Copy to /etc/forgeci/runner.toml. Pair once with --pair-token, after which
+# the long-term credential lives in state_file (0600) and the token can be
+# deleted in the UI.
+
+control_url = "https://ci.example.com"
+name = "build-01"
+labels = ["linux", "x86_64", "kernel"]
+arch = "x86_64"
+capabilities = ["podman"]
+
+workdir = "/var/lib/forgeci-runner/work"
+state_file = "/var/lib/forgeci-runner/runner-state.json"
+max_parallel = 2
+poll_seconds = 5
+heartbeat_seconds = 15
+job_timeout_seconds = 21600
+log_level = "info"
+
+# Per-user build cache, mounted read-write at /cache inside the build
+# container. Each user gets an isolated subdirectory; no other user's cache
+# is reachable from a job. Set cache_disabled = true to turn it off.
+cache_dir = "/var/lib/forgeci-runner/cache"
+
+[oci]
+runtime = "podman"
+cpus = 2
+memory_mb = 4096
+pids_limit = 512
+# Build containers have no network by default (--network none). Enable only
+# for pipelines that genuinely need network access.
+network = false
+# Never supported: build containers are always unprivileged.
+privileged = false
+# warm_images = ["alpine:3.20", "archlinux:base-devel"]
+
+[tls]
+# insecure = false
+# ca_file = "/etc/forgeci/ca.pem"

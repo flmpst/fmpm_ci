@@ -1,0 +1,34 @@
+# Build context is the repository root:
+#   docker compose -f deploy/containers/compose.yaml up -d --build
+#   podman-compose -f deploy/containers/compose.yaml up -d --build
+
+name: forgeci
+
+services:
+  forgecid:
+    build:
+      context: ../..
+      dockerfile: deploy/containers/server.Dockerfile
+    image: forgeci/server:dev
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - "8080:8080"
+    volumes:
+      - forgeci-data:/var/lib/forgeci
+      - ../config/server.container.toml:/etc/forgeci/server.toml:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/v1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  forgeci-data:

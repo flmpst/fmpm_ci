@@ -11,10 +11,10 @@ import (
 )
 
 var (
-	ErrNotFound  = errors.New("storage: object not found")
-	ErrReadOnly  = errors.New("storage: provider is read-only")
-	ErrBadKey    = errors.New("storage: invalid object key")
-	ErrConflict  = errors.New("storage: object already exists")
+	ErrNotFound = errors.New("storage: object not found")
+	ErrReadOnly = errors.New("storage: provider is read-only")
+	ErrBadKey   = errors.New("storage: invalid object key")
+	ErrConflict = errors.New("storage: object already exists")
 )
 
 // Metadata describes a stored object.

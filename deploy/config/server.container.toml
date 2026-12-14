@@ -1,0 +1,25 @@
+# Container configuration used by deploy/containers/compose.yaml.
+# TLS is terminated by the host reverse proxy in this setup.
+
+addr = ":8080"
+data_dir = "/var/lib/forgeci"
+log_level = "info"
+public_url = "http://localhost:8080"
+
+[database]
+driver = "sqlite"
+path = "/var/lib/forgeci/forgeci.db"
+
+[scheduler]
+lease_seconds = 300
+heartbeat_seconds = 15
+runner_offline_after_seconds = 60
+queue_poll_seconds = 2
+
+[artifacts]
+provider = "local"
+local_dir = "/var/lib/forgeci/artifacts"
+retention_days = 90
+
+[webhook]
+enabled = true

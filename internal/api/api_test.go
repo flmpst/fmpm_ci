@@ -217,6 +217,20 @@ func TestRecipeCRUDAndValidation(t *testing.T) {
 		"content": strings.Replace(pkgbuilderRecipe, `version = "1.0"`, `version = "2.0"`, 1),
 	}, http.StatusBadRequest, nil)
 
+	// Editing keeps the recipe ID so pipelines referencing it stay valid.
+	var updated struct {
+		ID          string `json:"id"`
+		Description string `json:"description"`
+		Content     string `json:"content"`
+	}
+	e.do(t, http.MethodPut, "/api/v1/recipes/"+created.ID, map[string]string{
+		"content": strings.Replace(pkgbuilderRecipe,
+			`description = "smoke test package"`, `description = "edited package"`, 1),
+	}, http.StatusOK, &updated)
+	if updated.ID != created.ID || updated.Description != "edited package" {
+		t.Fatalf("recipe update changed identity: %+v", updated)
+	}
+
 	var list struct {
 		Recipes []map[string]interface{} `json:"recipes"`
 	}
@@ -580,4 +594,47 @@ func TestLoginIsRateLimited(t *testing.T) {
 	e.do(t, http.MethodPost, "/api/v1/auth/login", map[string]string{
 		"username": "admin", "password": "CorrectHorseBattery9!",
 	}, http.StatusTooManyRequests, nil)
+}
+
+func TestOIDCRoleMapping(t *testing.T) {
+	s := &Server{oidc: &oidcProvider{cfg: &config.OIDCConfig{
+		RoleMapping: map[string]string{
+			"ci-admins":    "admin",
+			"ci-builders":  "developer",
+			"ci-observers": "viewer",
+		},
+	}}}
+
+	role, ok := s.oidcRole([]string{"ci-builders"})
+	if !ok || role != db.RoleDeveloper {
+		t.Errorf("builder role = %q/%v", role, ok)
+	}
+	// Highest matching role wins regardless of claim order.
+	role, ok = s.oidcRole([]string{"ci-observers", "ci-admins", "ci-builders"})
+	if !ok || role != db.RoleAdmin {
+		t.Errorf("combined role = %q/%v", role, ok)
+	}
+	if role, ok := s.oidcRole([]string{"unmapped"}); ok || role != "" {
+		t.Errorf("unmapped groups produced %q/%v", role, ok)
+	}
+}
+
+func TestOIDCClaimHelpers(t *testing.T) {
+	raw := map[string]interface{}{
+		"preferred_username": "alice",
+		"groups":             []interface{}{"a", "", "b"},
+		"roles":              "one two",
+	}
+	if got := claimString(raw, "preferred_username"); got != "alice" {
+		t.Errorf("claimString = %q", got)
+	}
+	if got := claimStrings(raw, "groups"); len(got) != 2 || got[0] != "a" || got[1] != "b" {
+		t.Errorf("claimStrings = %#v", got)
+	}
+	if got := claimStrings(raw, "roles"); len(got) != 2 {
+		t.Errorf("space-separated claim = %#v", got)
+	}
+	if got := claimStrings(raw, "missing"); got != nil {
+		t.Errorf("missing claim = %#v", got)
+	}
 }

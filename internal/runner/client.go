@@ -19,9 +19,9 @@ import (
 
 // Client talks to the ForgeCI control server.
 type Client struct {
-	base   string
-	key    string
-	http   *http.Client
+	base string
+	key  string
+	http *http.Client
 }
 
 // NewClient builds a control-plane client with TLS options from config.

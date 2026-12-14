@@ -511,6 +511,7 @@ func toWireSpec(sp *runnerJobSpec) *runnerproto.JobSpec {
 	out := &runnerproto.JobSpec{
 		JobID: sp.JobID, PipelineID: sp.PipelineID, Image: sp.Image, Recipe: sp.Recipe,
 		Env: sp.Env, Params: sp.Params, Artifacts: sp.Artifacts,
+		CacheScope:     sp.CacheScope,
 		TimeoutSeconds: sp.TimeoutSeconds, LeaseExpiresAt: sp.LeaseExpiresAt,
 	}
 	for _, a := range sp.Attachments {

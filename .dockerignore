@@ -1,0 +1,9 @@
+# Build artefacts and local state
+.git
+.gitignore
+bin/
+data/
+pkgbuilder-v2/
+web/node_modules/
+web/dist/
+*.log

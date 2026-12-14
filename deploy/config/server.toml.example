@@ -1,0 +1,80 @@
+# ForgeCI control server — production example.
+# Copy to /etc/forgeci/server.toml, adjust paths/URL, then start forgecid.
+#
+# Secrets (OIDC client secret, database DSN) can instead be supplied through
+# FORGECI_OIDC_CLIENT_SECRET / FORGECI_DB_DSN so they stay out of the file.
+
+addr = ":8443"
+data_dir = "/var/lib/forgeci"
+log_level = "info"
+
+# Used for cookie Secure flags, OIDC redirects and links in the UI.
+# Set this to the public HTTPS URL when running behind a reverse proxy.
+public_url = "https://ci.example.com"
+
+[database]
+# sqlite (default) or postgres
+driver = "sqlite"
+path = "/var/lib/forgeci/forgeci.db"
+
+# [database]
+# driver = "postgres"
+# dsn = "postgres://forgeci:secret@127.0.0.1:5432/forgeci?sslmode=require"
+# max_open_conns = 20
+# max_idle_conns = 10
+
+[scheduler]
+# How long a runner may hold a job before the lease is considered lost.
+lease_seconds = 300
+heartbeat_seconds = 15
+# A runner with no heartbeat for this long is marked offline and its jobs
+# are requeued.
+runner_offline_after_seconds = 60
+queue_poll_seconds = 2
+
+[artifacts]
+provider = "local"
+local_dir = "/var/lib/forgeci/artifacts"
+# Delete artifact rows/blobs older than this many days (0 = keep forever).
+retention_days = 90
+
+# Optional remote mirror. Writes go to the local provider first; mirror
+# failures are logged but never lose the local artifact.
+# [artifacts.remote]
+# provider = "s3"
+# s3_endpoint = "https://s3.example.com"
+# s3_region = "us-east-1"
+# s3_bucket = "forgeci-artifacts"
+# s3_prefix = "ci"
+# s3_access_key = "..."
+# s3_secret_key = "..."
+# s3_path_style = true
+
+[webhook]
+enabled = true
+
+# Optional TLS terminated by forgecid itself (otherwise terminate at a proxy).
+[tls]
+enabled = false
+cert_file = "/etc/forgeci/tls/fullchain.pem"
+key_file = "/etc/forgeci/tls/privkey.pem"
+
+# Optional OpenID Connect. A misconfigured section aborts startup on purpose;
+# it never silently falls back to anonymous/local login.
+# [oidc]
+# issuer_url = "https://id.example.com/realms/main"
+# client_id = "forgeci"
+# client_secret = "${OIDC_CLIENT_SECRET}"
+# redirect_url = "https://ci.example.com/api/v1/auth/oidc/callback"
+# scopes = ["openid", "profile", "email", "groups"]
+# username_key = "preferred_username"
+# groups_key = "groups"
+# allowed_domains = ["example.com"]
+# allow_signup = true
+# default_role = "developer"
+# # Group -> role sync on every login (highest matching role wins).
+# [oidc.role_mapping]
+# "ci-admins" = "admin"
+# "ci-maintainers" = "maintainer"
+# "ci-developers" = "developer"
+# "ci-viewers" = "viewer"

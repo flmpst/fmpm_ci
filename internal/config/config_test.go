@@ -91,6 +91,63 @@ driver = "postgres"
 	}
 }
 
+func TestOIDCRoleMappingDefaultsAndValidation(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "server.toml")
+	os.WriteFile(p, []byte(`
+[oidc]
+issuer_url = "https://id.example.com"
+client_id = "forgeci"
+`), 0o644)
+	cfg, err := LoadServer(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.OIDC.DefaultRole != "developer" || cfg.OIDC.GroupsKey != "groups" {
+		t.Errorf("OIDC defaults not applied: %+v", cfg.OIDC)
+	}
+
+	os.WriteFile(p, []byte(`
+[oidc]
+issuer_url = "https://id.example.com"
+client_id = "forgeci"
+default_role = "admin"
+`), 0o644)
+	if _, err := LoadServer(p); err == nil {
+		t.Error("expected default_role=admin to be rejected")
+	}
+
+	os.WriteFile(p, []byte(`
+[oidc]
+issuer_url = "https://id.example.com"
+client_id = "forgeci"
+[oidc.role_mapping]
+ci-admins = "superuser"
+`), 0o644)
+	if _, err := LoadServer(p); err == nil {
+		t.Error("expected unknown mapped role to be rejected")
+	}
+}
+
+func TestLoadRunnerCacheDefaults(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "runner.toml")
+	os.WriteFile(p, []byte(`
+control_url = "https://ci.example.com"
+workdir = "`+filepath.ToSlash(dir)+`/work"
+`), 0o644)
+	cfg, err := LoadRunner(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.CacheDir != filepath.Join(dir, "work", "cache") {
+		t.Errorf("cache dir = %q", cfg.CacheDir)
+	}
+	if cfg.CacheDisabled {
+		t.Error("cache should be enabled by default")
+	}
+}
+
 func TestLoadRunner(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "runner.toml")

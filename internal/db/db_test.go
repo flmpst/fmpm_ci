@@ -280,9 +280,9 @@ func TestLeaseJobConcurrency(t *testing.T) {
 	}
 
 	var (
-		wg   sync.WaitGroup
-		mu   sync.Mutex
-		got  []*Job
+		wg  sync.WaitGroup
+		mu  sync.Mutex
+		got []*Job
 	)
 	// Two runners concurrently try to lease the single job; exactly one
 	// must win regardless of label.

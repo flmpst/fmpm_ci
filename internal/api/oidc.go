@@ -17,6 +17,7 @@ import (
 	"forgeci/internal/authn"
 	"forgeci/internal/config"
 	"forgeci/internal/db"
+	"forgeci/internal/rbac"
 )
 
 type oidcProvider struct {
@@ -131,7 +132,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fail := func(msg string) {
-		http.Redirect(w, r, "/?oidc_error="+url.QueryEscape(msg), http.StatusSeeOther)
+		http.Redirect(w, r, "/login?oidc_error="+url.QueryEscape(msg), http.StatusSeeOther)
 	}
 	q := r.URL.Query()
 	if errParam := q.Get("error"); errParam != "" {
@@ -179,6 +180,15 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		fail("could not read ID token claims")
 		return
 	}
+	// Username and group claim names are configurable because providers
+	// disagree on them (Keycloak, Entra ID, Authentik, GitHub, ...).
+	var raw map[string]interface{}
+	if err := idToken.Claims(&raw); err == nil {
+		if v := claimString(raw, s.oidc.cfg.UsernameKey); v != "" {
+			claims.PreferredUsername = v
+		}
+		claims.Groups = claimStrings(raw, s.oidc.cfg.GroupsKey)
+	}
 	if claims.Subject == "" {
 		fail("ID token has no subject")
 		return
@@ -188,17 +198,31 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	mappedRole, mapped := s.oidcRole(claims.Groups)
 	u, err := s.store.GetUserByOIDCSubject(claims.Subject)
 	if err != nil {
 		if !s.oidc.cfg.AllowSignup {
 			fail("no ForgeCI account exists for this identity")
 			return
 		}
+		role := s.oidc.cfg.DefaultRole
+		if mapped && mappedRole != "" {
+			role = mappedRole
+		}
 		username := s.oidcUsername(&claims)
-		u, err = s.store.CreateUser(username, "", db.RoleDeveloper, db.AuthProviderOIDC, claims.Subject)
+		u, err = s.store.CreateUser(username, "", role, db.AuthProviderOIDC, claims.Subject)
 		if err != nil {
 			fail("could not create account (username collision)")
 			return
+		}
+	} else if mapped && mappedRole != "" && u.Role != mappedRole {
+		// Group membership is the source of truth when a mapping matches;
+		// users outside every mapped group keep their manually assigned role.
+		if err := s.store.UpdateUserRole(u.ID, mappedRole); err != nil {
+			s.log.Warn("oidc role sync failed", "user", u.Username, "err", err)
+		} else {
+			s.log.Info("oidc role synced", "user", u.Username, "role", mappedRole)
+			u.Role = mappedRole
 		}
 	}
 	if u.Disabled {
@@ -213,6 +237,54 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	s.setSessionCookie(w, token, s.now().Add(SessionTTL))
 	s.log.Info("oidc login", "user", u.Username, "subject", claims.Subject)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+// oidcRole returns the most privileged role granted by the configured group
+// mapping, and whether any group matched.
+func (s *Server) oidcRole(groups []string) (string, bool) {
+	best := ""
+	for _, g := range groups {
+		role, ok := s.oidc.cfg.RoleMapping[g]
+		if !ok {
+			continue
+		}
+		if best == "" || rbac.AtLeast(role, best) {
+			best = role
+		}
+	}
+	return best, best != ""
+}
+
+func claimString(raw map[string]interface{}, key string) string {
+	if key == "" {
+		return ""
+	}
+	if v, ok := raw[key].(string); ok {
+		return v
+	}
+	return ""
+}
+
+func claimStrings(raw map[string]interface{}, key string) []string {
+	if key == "" {
+		return nil
+	}
+	switch v := raw[key].(type) {
+	case []string:
+		return v
+	case []interface{}:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case string:
+		// Some providers (e.g. Azure AD) emit a single space-separated string.
+		return strings.Fields(v)
+	}
+	return nil
 }
 
 func (s *Server) oidcDomainAllowed(email string) bool {

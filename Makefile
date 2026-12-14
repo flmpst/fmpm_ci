@@ -1,4 +1,4 @@
-.PHONY: all server runner web web-dev test lint clean migrate-new dev
+.PHONY: all server runner web web-deps web-dev test lint clean migrate-new dev
 
 GO      ?= go
 BIN     := bin
@@ -13,8 +13,15 @@ server:
 runner:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN)/forgerun ./cmd/forgerun
 
+## Install frontend dependencies when package.json changes
+web-deps: web/node_modules/.stamp
+
+web/node_modules/.stamp: web/package.json web/package-lock.json
+	cd web && npm ci
+	@touch $@
+
 ## Build frontend then embed into server binary
-web:
+web: web-deps
 	cd web && npm run build
 	$(MAKE) server
 

@@ -57,15 +57,18 @@ type AttachmentRef struct {
 
 // JobSpec is everything a runner needs to execute a job.
 type JobSpec struct {
-	JobID     string            `json:"job_id"`
-	PipelineID string           `json:"pipeline_id"`
-	Image     string            `json:"image"`
-	Recipe    string            `json:"recipe"` // raw TOML, validated again by runner
-	Env       map[string]string `json:"env"`
-	Params    map[string]string `json:"params"`
-	Attachments []AttachmentRef `json:"attachments"`
+	JobID       string            `json:"job_id"`
+	PipelineID  string            `json:"pipeline_id"`
+	Image       string            `json:"image"`
+	Recipe      string            `json:"recipe"` // raw TOML, validated again by runner
+	Env         map[string]string `json:"env"`
+	Params      map[string]string `json:"params"`
+	Attachments []AttachmentRef   `json:"attachments"`
 	// Artifacts are workspace globs collected after a successful build.
 	Artifacts []string `json:"artifacts,omitempty"`
+	// CacheScope identifies the cache owner (the requesting user). The runner
+	// mounts only that user's cache subdirectory, never a shared directory.
+	CacheScope string `json:"cache_scope,omitempty"`
 	// TimeoutSeconds is the overall job budget (0 = server default).
 	TimeoutSeconds int `json:"timeout_seconds"`
 	// LeaseExpiresAt is informational; the server enforces the lease.

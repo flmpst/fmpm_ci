@@ -16,10 +16,10 @@ import (
 
 // Scheduler coordinates background jobs for the control server.
 type Scheduler struct {
-	store  *db.Store
-	cfg    *config.Server
-	log    *slog.Logger
-	enqueue func(*db.Pipeline) error
+	store      *db.Store
+	cfg        *config.Server
+	log        *slog.Logger
+	enqueue    func(*db.Pipeline) error
 	runnerLost func(string)
 
 	cron    *cron.Cron

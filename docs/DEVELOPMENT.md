@@ -67,14 +67,37 @@ docs/                本文档及部署/API 文档
 
 ## 开发里程碑
 
-1. ✅ 数据模型、数据库和 API 骨架
-2. Recipe 解析、验证及附件管理
-3. Runner 配对和通信协议
-4. Job 调度、Lease 和 OCI 执行
-5. 日志、Artifact 和 Storage
-6. Web 管理界面
-7. OIDC、RBAC 和 Webhook
-8. 缓存、部署、文档及安全检查
+1. ✅ 数据模型、数据库和 API 骨架（SQLite/PostgreSQL、迁移）
+2. ✅ Recipe 解析、验证及附件管理（pkgbuilder meta v2）
+3. ✅ Runner 配对和通信协议（一次性令牌、轮换、撤销、心跳）
+4. ✅ Job 调度、Lease 和 OCI 执行（取消、超时、失联恢复）
+5. ✅ 日志、Artifact 和 Storage（SSE、本地 + 远端镜像）
+6. ✅ Web 管理界面（Vue 3 + M3UI + Tailwind 4，实时日志）
+7. ✅ OIDC、RBAC 和 Webhook（角色映射、验签、去重）
+8. ✅ 缓存、部署、文档及安全检查（每用户缓存、systemd/容器、安全模型）
+
+## 测试与验收
+
+```bash
+go test ./... -count=1      # 单元 + API 流程测试
+go vet ./...                # 静态检查
+```
+
+API 测试覆盖：并发领取不同任务、标签过滤、离线 requeue/lost 恢复、
+心跳取消、越权完成请求、Webhook 签名与去重、附件去重、路径校验、
+SSE 重放、登录限速、RBAC。
+
+真实端到端验收需要一个 rootless Podman 环境：启动控制面 → 初始化管理员 →
+配对 Runner → 上传附件/Recipe → 创建 Pipeline → 触发构建 → 观察 SSE →
+下载产物。超时路径使用 30 秒 Pipeline 超时 + 长睡眠 Recipe 验证。
+
+更多文档：
+
+- [DEPLOYMENT.md](DEPLOYMENT.md)：systemd、容器、TLS、PostgreSQL、OIDC、
+  存储、升级、备份与故障排查
+- [ARCHITECTURE.md](ARCHITECTURE.md)：组件、数据模型、状态机、日志与存储链路
+- [API.md](API.md)：REST/SSE/Runner 协议/Webhook
+- [SECURITY.md](SECURITY.md)：威胁模型、容器加固、缓存隔离、部署清单
 
 ## 常用命令
 

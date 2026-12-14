@@ -17,7 +17,7 @@ import (
 type ctxKey int
 
 const (
-	userKey   ctxKey = iota
+	userKey ctxKey = iota
 	runnerKey
 )
 

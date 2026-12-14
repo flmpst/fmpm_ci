@@ -15,12 +15,12 @@ import (
 
 // FTPConfig configures an FTP or FTPS provider.
 type FTPConfig struct {
-	Address   string // host:port
-	User      string
-	Password  string
-	BasePath  string // optional remote directory prefix
-	TLS       bool   // explicit FTPS (AUTH TLS)
-	Insecure  bool   // skip certificate verification (self-signed)
+	Address  string // host:port
+	User     string
+	Password string
+	BasePath string // optional remote directory prefix
+	TLS      bool   // explicit FTPS (AUTH TLS)
+	Insecure bool   // skip certificate verification (self-signed)
 }
 
 // FTP stores objects on an FTP/FTPS server. Connections are opened per

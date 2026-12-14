@@ -83,8 +83,8 @@ func (s *Server) commonWebhook(w http.ResponseWriter, r *http.Request, pipelineI
 		return
 	}
 	job, err := s.createJobFromPipeline(p, "webhook:"+provider, map[string]string{
-		"webhook_event": event,
-		"webhook_branch": branch,
+		"webhook_event":    event,
+		"webhook_branch":   branch,
 		"webhook_delivery": delivery,
 	}, nil)
 	if err != nil {

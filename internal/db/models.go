@@ -6,16 +6,16 @@ import (
 
 // Job lifecycle states.
 const (
-	JobQueued     = "queued"     // accepted, waiting for a runner
-	JobAssigned   = "assigned"   // leased to a runner, not yet started
-	JobPreparing  = "preparing"  // runner is setting up workspace/container
-	JobRunning    = "running"    // build commands are executing
-	JobUploading  = "uploading"  // runner is uploading artifacts
-	JobSuccess    = "success"
-	JobFailed     = "failed"
-	JobCancelled  = "cancelled"
-	JobTimeout    = "timeout"
-	JobLost       = "lost" // lease expired, runner unresponsive
+	JobQueued    = "queued"    // accepted, waiting for a runner
+	JobAssigned  = "assigned"  // leased to a runner, not yet started
+	JobPreparing = "preparing" // runner is setting up workspace/container
+	JobRunning   = "running"   // build commands are executing
+	JobUploading = "uploading" // runner is uploading artifacts
+	JobSuccess   = "success"
+	JobFailed    = "failed"
+	JobCancelled = "cancelled"
+	JobTimeout   = "timeout"
+	JobLost      = "lost" // lease expired, runner unresponsive
 )
 
 // TerminalStates are states from which a job never transitions again.
@@ -116,21 +116,21 @@ type Attachment struct {
 
 // Pipeline binds a recipe version to scheduling and execution settings.
 type Pipeline struct {
-	ID            string            `json:"id"`
-	Name          string            `json:"name"`
-	RecipeID      string            `json:"recipe_id"`
-	RunnerLabels  []string          `json:"runner_labels"`
-	OCIImage      string            `json:"oci_image"`
-	Env           map[string]string `json:"env"`
-	Cron          string            `json:"cron"`
-	GitProvider   string            `json:"git_provider"`
-	WebhookSecret string            `json:"-"`
-	BranchFilter  string            `json:"branch_filter"`
-	Attachments   []string          `json:"attachments"`
-	Artifacts     []string          `json:"artifacts"`
-	TimeoutSeconds int              `json:"timeout_seconds"`
-	CreatedBy     string            `json:"created_by"`
-	CreatedAt     time.Time         `json:"created_at"`
+	ID             string            `json:"id"`
+	Name           string            `json:"name"`
+	RecipeID       string            `json:"recipe_id"`
+	RunnerLabels   []string          `json:"runner_labels"`
+	OCIImage       string            `json:"oci_image"`
+	Env            map[string]string `json:"env"`
+	Cron           string            `json:"cron"`
+	GitProvider    string            `json:"git_provider"`
+	WebhookSecret  string            `json:"-"`
+	BranchFilter   string            `json:"branch_filter"`
+	Attachments    []string          `json:"attachments"`
+	Artifacts      []string          `json:"artifacts"`
+	TimeoutSeconds int               `json:"timeout_seconds"`
+	CreatedBy      string            `json:"created_by"`
+	CreatedAt      time.Time         `json:"created_at"`
 }
 
 // Job is one build execution.

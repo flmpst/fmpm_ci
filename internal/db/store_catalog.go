@@ -72,6 +72,15 @@ func (s *Store) ListRecipes() ([]*Recipe, error) {
 	return out, rows.Err()
 }
 
+// UpdateRecipe edits a recipe in place. Name and version are immutable, so
+// pipelines referencing the recipe keep working; creating a new version means
+// creating a new row.
+func (s *Store) UpdateRecipe(id, description, arch, content string) error {
+	_, err := s.DB.Exec(`UPDATE recipes SET description = ?, arch = ?, content = ? WHERE id = ?`,
+		description, arch, content, id)
+	return err
+}
+
 func (s *Store) DeleteRecipe(id string) error {
 	_, err := s.DB.Exec(`DELETE FROM recipes WHERE id = ?`, id)
 	return err

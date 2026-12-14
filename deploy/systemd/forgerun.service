@@ -1,0 +1,33 @@
+[Unit]
+Description=ForgeCI build runner
+Documentation=https://github.com/example/forgeci
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Rootless Podman must run as the same non-root user that owns the state
+# and work directories. Enable lingering once:
+#   loginctl enable-linger forgeci-runner
+User=forgeci-runner
+Group=forgeci-runner
+Environment=XDG_RUNTIME_DIR=/run/user/%U
+ExecStart=/usr/local/bin/forgerun -config /etc/forgeci/runner.toml
+Restart=on-failure
+RestartSec=5
+# Builds legitimately need many processes and open files.
+LimitNOFILE=1048576
+TasksMax=infinity
+TimeoutStopSec=120
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+# Workdir, state file, per-user cache and the container runtime live here.
+ReadWritePaths=/var/lib/forgeci-runner
+# Rootless Podman also needs a writable runtime directory.
+ReadWritePaths=/run/user/%U
+
+[Install]
+WantedBy=multi-user.target

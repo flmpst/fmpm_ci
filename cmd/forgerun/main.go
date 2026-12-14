@@ -22,6 +22,7 @@ var version = "dev"
 func main() {
 	var (
 		configPath = flag.String("config", "", "path to runner config TOML")
+		controlURL = flag.String("control-url", "", "control server URL (overrides config)")
 		pairToken  = flag.String("pair-token", "", "one-time pairing token (first start only)")
 		name       = flag.String("name", "", "runner name (registered identity)")
 		labels     = flag.String("labels", "", "comma-separated labels the runner provides")
@@ -37,6 +38,11 @@ func main() {
 		return
 	}
 
+	if *controlURL != "" {
+		// LoadRunner validates and normalizes control_url, so pass the
+		// flag through the same environment override path.
+		os.Setenv("FORGERUN_CONTROL_URL", *controlURL)
+	}
 	cfg, err := config.LoadRunner(*configPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "forgerun: configuration error: %v\n", err)
