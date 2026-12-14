@@ -1,0 +1,39 @@
+# Reference-only, must never be used by ForgeCI
+pkgbuilder-v2/
+
+# Build outputs
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+
+# Go
+vendor/
+
+# Frontend
+web/node_modules/
+web/dist/*
+!web/dist/.gitkeep
+web/.vite/
+
+# Data & runtime
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+runner-data/
+workdir/
+
+# Editor / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Env & secrets
+.env
+*.pem
+*.key
