@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"forgeci/internal/config"
 	"forgeci/internal/db"
@@ -237,6 +238,74 @@ func TestRecipeCRUDAndValidation(t *testing.T) {
 	e.do(t, http.MethodGet, "/api/v1/recipes", nil, http.StatusOK, &list)
 	if len(list.Recipes) != 1 {
 		t.Errorf("recipe count = %d", len(list.Recipes))
+	}
+}
+
+func TestPipelineDepsValidationAndJobSnapshot(t *testing.T) {
+	e := newTestEnv(t)
+	e.setupAndLogin(t)
+
+	var rec struct {
+		ID string `json:"id"`
+	}
+	e.do(t, http.MethodPost, "/api/v1/recipes", map[string]string{"content": pkgbuilderRecipe},
+		http.StatusCreated, &rec)
+
+	// auto mode needs network access to reach package repositories.
+	e.do(t, http.MethodPost, "/api/v1/pipelines", map[string]interface{}{
+		"name": "deps-auto", "recipe_id": rec.ID, "oci_image": "alpine:3.20",
+		"deps_install": "auto",
+	}, http.StatusUnprocessableEntity, nil)
+	// command mode needs the command itself.
+	e.do(t, http.MethodPost, "/api/v1/pipelines", map[string]interface{}{
+		"name": "deps-command", "recipe_id": rec.ID, "oci_image": "alpine:3.20",
+		"deps_install": "command",
+	}, http.StatusUnprocessableEntity, nil)
+	e.do(t, http.MethodPost, "/api/v1/pipelines", map[string]interface{}{
+		"name": "deps-unknown", "recipe_id": rec.ID, "oci_image": "alpine:3.20",
+		"deps_install": "apt",
+	}, http.StatusUnprocessableEntity, nil)
+
+	const depCmd = "apk add --no-cache gcc"
+	var pipe struct {
+		Pipeline struct {
+			ID          string `json:"id"`
+			Network     bool   `json:"network"`
+			DepsInstall string `json:"deps_install"`
+			DepsCommand string `json:"deps_command"`
+		} `json:"pipeline"`
+	}
+	e.do(t, http.MethodPost, "/api/v1/pipelines", map[string]interface{}{
+		"name": "deps-ok", "recipe_id": rec.ID, "oci_image": "alpine:3.20",
+		"network": true, "deps_install": "command", "deps_command": depCmd,
+	}, http.StatusCreated, &pipe)
+	if !pipe.Pipeline.Network || pipe.Pipeline.DepsInstall != "command" || pipe.Pipeline.DepsCommand != depCmd {
+		t.Fatalf("pipeline deps fields = %+v", pipe.Pipeline)
+	}
+
+	var run struct {
+		Job struct {
+			ID string `json:"id"`
+		} `json:"job"`
+	}
+	e.do(t, http.MethodPost, "/api/v1/pipelines/"+pipe.Pipeline.ID+"/run", nil,
+		http.StatusCreated, &run)
+
+	// Editing the pipeline afterwards must not change the queued job: the
+	// dependency policy is snapshotted at trigger time.
+	e.do(t, http.MethodPut, "/api/v1/pipelines/"+pipe.Pipeline.ID, map[string]interface{}{
+		"name": "deps-ok", "recipe_id": rec.ID, "oci_image": "alpine:3.20",
+		"deps_install": "none",
+	}, http.StatusOK, nil)
+
+	_, key := e.pairRunner(t, "deps-runner", nil)
+	var poll runnerproto.PollResponse
+	if code := e.runnerCall(t, key, http.MethodPost, "/api/v1/runner/poll",
+		runnerproto.PollRequest{FreeSlots: 1}, &poll); code != http.StatusOK || poll.Job == nil {
+		t.Fatalf("poll status = %d", code)
+	}
+	if !poll.Job.Network || poll.Job.DepsInstall != "command" || poll.Job.DepsCommand != depCmd {
+		t.Fatalf("job spec lost dependency snapshot: %+v", poll.Job)
 	}
 }
 
@@ -518,6 +587,59 @@ func TestViewerCannotCancelOrWrite(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Errorf("viewer write status = %d, want 403", resp.StatusCode)
+	}
+}
+
+func TestRunnerLogSeqIndependentOfServerSeq(t *testing.T) {
+	e := newTestEnv(t)
+	e.setupAndLogin(t)
+	jobID := e.makePipelineAndTrigger(t, "logseq", []string{"linux"})
+	_, key := e.pairRunner(t, "logseq-runner", []string{"linux"})
+
+	var poll runnerproto.PollResponse
+	if code := e.runnerCall(t, key, http.MethodPost, "/api/v1/runner/poll",
+		runnerproto.PollRequest{FreeSlots: 1}, &poll); code != http.StatusOK || poll.Job == nil {
+		t.Fatalf("poll status = %d", code)
+	}
+	if code := e.runnerCall(t, key, http.MethodPost, "/api/v1/runner/jobs/"+jobID+"/status",
+		runnerproto.StatusRequest{Status: "preparing", Stage: "prepare"}, nil); code != http.StatusOK {
+		t.Fatalf("status = %d", code)
+	}
+
+	// The status call appended a server-side line with seq 1. Runner seq 1
+	// must still be accepted; the two counters are unrelated.
+	batch := runnerproto.LogBatch{Lines: []runnerproto.LogLine{
+		{Seq: 1, TS: time.Now().UTC().Format(time.RFC3339Nano), Level: "info", Stage: "prepare", Line: "first runner line"},
+		{Seq: 2, TS: time.Now().UTC().Format(time.RFC3339Nano), Level: "info", Stage: "prepare", Line: "second runner line"},
+	}}
+	if code := e.runnerCall(t, key, http.MethodPost, "/api/v1/runner/jobs/"+jobID+"/logs", batch, nil); code != http.StatusOK {
+		t.Fatalf("logs = %d", code)
+	}
+	// A retried batch must not duplicate lines.
+	if code := e.runnerCall(t, key, http.MethodPost, "/api/v1/runner/jobs/"+jobID+"/logs", batch, nil); code != http.StatusOK {
+		t.Fatalf("retry logs = %d", code)
+	}
+
+	var got struct {
+		Lines []struct {
+			Seq  int64  `json:"seq"`
+			Line string `json:"line"`
+		} `json:"lines"`
+	}
+	e.do(t, http.MethodGet, "/api/v1/jobs/"+jobID+"/logs", nil, http.StatusOK, &got)
+	counts := map[string]int{}
+	seqs := map[int64]bool{}
+	for _, l := range got.Lines {
+		counts[l.Line]++
+		if seqs[l.Seq] {
+			t.Errorf("duplicate server seq %d", l.Seq)
+		}
+		seqs[l.Seq] = true
+	}
+	for _, want := range []string{"first runner line", "second runner line"} {
+		if counts[want] != 1 {
+			t.Errorf("%q persisted %d times", want, counts[want])
+		}
 	}
 }
 

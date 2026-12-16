@@ -356,10 +356,19 @@ func (s *Server) handleRunnerLogs(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "read log seq: %v", err)
 		return
 	}
+	// Runner sequence numbers are independent from the server-assigned
+	// job_logs.seq, so compare against the persisted runner high-water mark
+	// instead (status updates also append server-side lines).
+	lastRunnerSeq, err := s.store.RunnerLogSeq(job.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "read runner log seq: %v", err)
+		return
+	}
 	next := maxSeq + 1
 	inserted := int64(0)
+	accepted := lastRunnerSeq
 	for _, l := range batch.Lines {
-		if l.Seq > 0 && l.Seq <= maxSeq {
+		if l.Seq > 0 && l.Seq <= lastRunnerSeq {
 			continue // already persisted (runner retry)
 		}
 		ts, err := time.Parse(time.RFC3339Nano, l.TS)
@@ -372,12 +381,20 @@ func (s *Server) handleRunnerLogs(w http.ResponseWriter, r *http.Request) {
 			// Skip duplicates from concurrent retries.
 			continue
 		}
+		if l.Seq > accepted {
+			accepted = l.Seq
+		}
 		inserted++
 		next++
 		s.hub.Publish(job.ID, logstream.Line{
 			Seq: line.Seq, TS: line.TS.UTC().Format(time.RFC3339Nano),
 			Level: line.Level, Stage: line.Stage, Line: line.Line,
 		})
+	}
+	if accepted > lastRunnerSeq {
+		if err := s.store.SetRunnerLogSeq(job.ID, accepted); err != nil {
+			s.log.Warn("could not persist runner log seq", "job", job.ID, "err", err)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"inserted": inserted, "next_seq": next})
 }
@@ -513,6 +530,7 @@ func toWireSpec(sp *runnerJobSpec) *runnerproto.JobSpec {
 		Env: sp.Env, Params: sp.Params, Artifacts: sp.Artifacts,
 		CacheScope:     sp.CacheScope,
 		TimeoutSeconds: sp.TimeoutSeconds, LeaseExpiresAt: sp.LeaseExpiresAt,
+		Network: sp.Network, DepsInstall: sp.DepsInstall, DepsCommand: sp.DepsCommand,
 	}
 	for _, a := range sp.Attachments {
 		out.Attachments = append(out.Attachments, runnerproto.AttachmentRef{

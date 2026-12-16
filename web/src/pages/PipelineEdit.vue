@@ -9,6 +9,7 @@ import {
   MDivider,
   MMultiSelect,
   MSelect,
+  MSwitch,
   MTextField,
 } from '@m3ui-vue/m3ui-vue'
 import { api, ApiError } from '../api'
@@ -34,6 +35,9 @@ const branches = ref('')
 const artifacts = ref('')
 const timeout = ref('21600')
 const selectedAttachments = ref<string[]>([])
+const network = ref(false)
+const depsInstall = ref<'none' | 'auto' | 'command'>('none')
+const depsCommand = ref('')
 
 const busy = ref(false)
 const loading = ref(true)
@@ -51,6 +55,11 @@ const providerOptions = [
   { label: 'GitHub', value: 'github' },
   { label: 'GitLab', value: 'gitlab' },
   { label: 'Gitea', value: 'gitea' },
+]
+const depsOptions = [
+  { label: 'None — image must already contain the tools', value: 'none' },
+  { label: 'Auto — install [depends].build with the image package manager', value: 'auto' },
+  { label: 'Command — run a custom install command', value: 'command' },
 ]
 
 function parseEnv(text: string): Record<string, string> {
@@ -96,6 +105,9 @@ onMounted(async () => {
       artifacts.value = (p.artifacts ?? []).join('\n')
       timeout.value = String(p.timeout_seconds || 21600)
       selectedAttachments.value = [...(p.attachments ?? [])]
+      network.value = Boolean(p.network)
+      depsInstall.value = p.deps_install || 'none'
+      depsCommand.value = p.deps_command ?? ''
     }
   } catch (err) {
     error.value = err instanceof ApiError ? err.message : String(err)
@@ -111,6 +123,14 @@ const webhookUrl = computed(() => {
 
 async function save() {
   error.value = ''
+  if (depsInstall.value === 'auto' && !network.value) {
+    error.value = 'Auto dependency installation requires network access.'
+    return
+  }
+  if (depsInstall.value === 'command' && !depsCommand.value.trim()) {
+    error.value = 'Enter the dependency install command or switch to another mode.'
+    return
+  }
   busy.value = true
   const payload = {
     name: name.value.trim(),
@@ -131,6 +151,9 @@ async function save() {
       .filter(Boolean),
     timeout_seconds: Number(timeout.value) || 21600,
     attachments: selectedAttachments.value,
+    network: network.value,
+    deps_install: depsInstall.value,
+    deps_command: depsInstall.value === 'command' ? depsCommand.value : '',
   }
   try {
     if (isEdit.value) {
@@ -170,6 +193,31 @@ async function save() {
         </div>
         <div v-if="!recipes.length" class="mt-4">
           <MAlert type="warning" title="No recipes yet">Create a recipe first, then come back to build a pipeline.</MAlert>
+        </div>
+      </MCard>
+
+      <MCard variant="outlined" title="Build environment">
+        <div class="stack">
+          <MSwitch
+            v-model="network"
+            label="Allow network access"
+            description="Needed to install dependencies or download code. Off runs the container with --network none."
+          />
+          <MSelect v-model="depsInstall" label="Build dependencies" :options="depsOptions" />
+          <MTextField
+            v-if="depsInstall === 'command'"
+            v-model="depsCommand"
+            label="Dependency install command"
+            multiline
+            :rows="3"
+            hint="Runs once before the first stage in the same container, e.g. apt-get update && apt-get install -y --no-install-recommends gcc make zlib1g-dev"
+          />
+          <p class="muted text-sm">
+            Auto mode uses the image's package manager (apk, apt-get, dnf, microdnf, yum, pacman or
+            zypper) with the recipe's <code>[depends].build</code> packages. Names must match the
+            image's distribution, so use Command mode to remap them. Installing dependencies makes
+            the container root filesystem writable for that job.
+          </p>
         </div>
       </MCard>
 

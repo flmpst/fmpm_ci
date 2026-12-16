@@ -435,6 +435,20 @@ func (s *Store) MaxLogSeq(jobID string) (int64, error) {
 	return seq.Int64, nil
 }
 
+// RunnerLogSeq returns the last runner-supplied log sequence accepted for a
+// job. Runner sequences are independent from server-assigned job_logs.seq.
+func (s *Store) RunnerLogSeq(jobID string) (int64, error) {
+	var seq int64
+	err := s.DB.QueryRow(`SELECT last_runner_log_seq FROM jobs WHERE id = ?`, jobID).Scan(&seq)
+	return seq, err
+}
+
+// SetRunnerLogSeq records the runner log high-water mark for a job.
+func (s *Store) SetRunnerLogSeq(jobID string, seq int64) error {
+	_, err := s.DB.Exec(`UPDATE jobs SET last_runner_log_seq = ? WHERE id = ?`, seq, jobID)
+	return err
+}
+
 // ---------- artifacts ----------
 
 func (s *Store) CreateArtifact(jobID, path, storageKey, sha256 string, size int64) (*Artifact, error) {

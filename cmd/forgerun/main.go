@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -61,7 +62,18 @@ func main() {
 		cfg.Arch = *arch
 	}
 	if *workdir != "" {
+		// StateFile and CacheDir default to paths under Workdir. Recompute
+		// them when the flag changes Workdir so a flag-only start does not
+		// try to write to the compiled-in default location.
+		oldState := cfg.StateFile
+		oldCache := cfg.CacheDir
 		cfg.Workdir = *workdir
+		if oldState == "" || oldState == filepath.Join(config.DefaultWorkdir, "runner-state.json") {
+			cfg.StateFile = filepath.Join(cfg.Workdir, "runner-state.json")
+		}
+		if oldCache == "" || oldCache == filepath.Join(config.DefaultWorkdir, "cache") {
+			cfg.CacheDir = filepath.Join(cfg.Workdir, "cache")
+		}
 	}
 	if *runtime != "" {
 		cfg.OCI.Runtime = *runtime

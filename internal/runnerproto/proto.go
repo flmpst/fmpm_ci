@@ -71,6 +71,14 @@ type JobSpec struct {
 	CacheScope string `json:"cache_scope,omitempty"`
 	// TimeoutSeconds is the overall job budget (0 = server default).
 	TimeoutSeconds int `json:"timeout_seconds"`
+	// Network allows the build container to reach the network. Required for
+	// dependency installation from package repositories.
+	Network bool `json:"network"`
+	// DepsInstall is none, auto or command. auto installs the recipe's
+	// [depends].build with the image's package manager; command runs
+	// DepsCommand verbatim before the first build stage.
+	DepsInstall string `json:"deps_install,omitempty"`
+	DepsCommand string `json:"deps_command,omitempty"`
 	// LeaseExpiresAt is informational; the server enforces the lease.
 	LeaseExpiresAt time.Time `json:"lease_expires_at"`
 }

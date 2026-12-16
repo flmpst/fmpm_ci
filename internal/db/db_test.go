@@ -35,8 +35,18 @@ func TestMigrateIdempotent(t *testing.T) {
 	if err := d2.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	if n != 3 {
-		t.Errorf("migrations = %d, want 3", n)
+	entries, err := migrationsFS.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := 0
+	for _, e := range entries {
+		if !e.IsDir() {
+			want++
+		}
+	}
+	if n != want {
+		t.Errorf("migrations = %d, want %d", n, want)
 	}
 }
 

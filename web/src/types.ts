@@ -41,6 +41,9 @@ export interface Pipeline {
   attachments: string[] | null
   artifacts: string[] | null
   timeout_seconds: number
+  network: boolean
+  deps_install: 'none' | 'auto' | 'command'
+  deps_command: string
   created_by: string
   created_at: string
 }

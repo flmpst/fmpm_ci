@@ -8,7 +8,7 @@ ForgeCI 把 Recipe 与 Pipeline 视为 **不可信输入**：任何能创建 Rec
 
 | 威胁 | 缓解 |
 | --- | --- |
-| 恶意构建命令读取宿主/其他任务数据 | 每任务独立 workspace 与容器；只挂载该任务目录与该用户缓存子目录；rootfs 只读；无特权、无宿主敏感目录、无容器运行时 socket |
+| 恶意构建命令读取宿主/其他任务数据 | 每任务独立 workspace 与容器；只挂载该任务目录与该用户缓存子目录；rootfs 默认只读（仅依赖安装任务可写）；无特权、无宿主敏感目录、无容器运行时 socket |
 | 构建容器窃取 Runner 凭据 | Runner 密钥只存在于 Runner 进程内存/0600 state 文件；不注入构建容器环境 |
 | 容器逃逸/提权 | rootless Podman；`--cap-drop ALL`；`no-new-privileges`；非 root 用户；PID/CPU/内存限制 |
 | 构建过程对外攻击/下载恶意内容 | 默认 `--network none`；需要联网时必须由运维显式开启 |
@@ -30,10 +30,15 @@ Runner 通过 OCI Runtime 调用 rootless Podman（Docker 适配器接口保留�
 - `--network none`（默认；`[oci] network = true` 才放开）
 - `--cap-drop ALL`
 - `--security-opt no-new-privileges`
-- rootfs 只读，仅 `/workspace` 与 `/cache` 可写，`/tmp` 为容器内临时目录
+- rootfs 只读（启用构建依赖安装时除外），仅 `/workspace` 与 `/cache` 可写，
+  `/tmp` 为容器内临时目录
 - `--cpus`、`--memory`、`--pids-limit`
 - 不使用 `--privileged`（配置中设置会被拒绝启动）
 - 不挂载 `/var/run/docker.sock`、`/proc`、`/sys`、宿主 home 等
+
+启用 `deps_install` 时容器 rootfs 必须可写，否则包管理器无法安装软件包。
+这只影响该任务的一次性容器层（`--rm`），仍然不挂载宿主敏感目录、不带
+Runner 凭据；依赖安装与构建阶段共享同一容器，任务结束即销毁。
 
 构建容器内可用的环境变量：`WORKSPACE`、`SRCDIR`、`BUILDDIR`、`PKGDIR`、
 `LIBDIR`、`PKGNAME`、`PKGVER`、`PKGREL`、`ARCH`、`JOBS`、`HOME`、

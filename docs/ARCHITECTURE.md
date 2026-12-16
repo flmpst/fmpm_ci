@@ -58,8 +58,10 @@ queued → assigned → preparing → running → uploading → success
 - **assigned**：Runner 轮询领取任务，`LeaseJob` 以条件 UPDATE 原子占用，
   并设置 `lease_expires_at`。
 - **preparing**：下载源码（校验 SHA-256）、解包、放置附件、准备缓存。
-- **running**：按 recipe 的 `pre_build/build/compile/post_build/check/install`
-  阶段依次运行容器；每阶段结束检查取消/超时。
+- **running**：在同一构建容器内依次执行（可选）依赖安装与 recipe 的
+  `prepare/configure/compile/check/install` 阶段。阶段之间用控制字符标记
+  分隔，日志仍按阶段归类；共享容器意味着依赖安装、导出变量和 rootfs 变更
+  对后续阶段可见。每步失败即中止，Runner 持续检查取消/超时。
 - **uploading**：按 pipeline 的 glob 收集 workspace 内文件，逐个计算 SHA-256
   并流式上传到存储 Provider。
 - **终态**：Runner 通过 `complete` 上报；服务端拒绝非持有者的完成请求，

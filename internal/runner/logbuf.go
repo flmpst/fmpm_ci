@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
@@ -98,47 +99,95 @@ func (b *LogBuffer) Run(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// Writer returns an io.Writer that splits output into log lines for stage.
-func (b *LogBuffer) Writer(stage, level string) io.Writer {
-	return &lineWriter{buf: b, stage: stage, level: level}
-}
-
-type lineWriter struct {
-	buf   *LogBuffer
-	stage string
-	level string
+// stageTracker is shared by the stdout and stderr writers so both attribute
+// lines to the stage announced by the last marker.
+type stageTracker struct {
 	mu    sync.Mutex
-	bufB  []byte
+	stage string
 }
 
-func (w *lineWriter) Write(p []byte) (int, error) {
+func newStageTracker(def string) *stageTracker { return &stageTracker{stage: def} }
+
+func (t *stageTracker) set(stage string) {
+	t.mu.Lock()
+	t.stage = stage
+	t.mu.Unlock()
+}
+
+func (t *stageTracker) get() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.stage
+}
+
+// stageWriter turns container output into log lines and switches the stage
+// whenever it sees a FORGECI-STAGE marker printed by buildScript.
+type stageWriter struct {
+	buf     *LogBuffer
+	tracker *stageTracker
+	level   string
+	mu      sync.Mutex
+	partial []byte
+}
+
+func (w *stageWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.bufB = append(w.bufB, p...)
+	w.partial = append(w.partial, p...)
 	for {
-		i := indexByte(w.bufB, '\n')
+		i := bytes.IndexByte(w.partial, '\n')
 		if i < 0 {
 			break
 		}
-		line := string(w.bufB[:i])
-		w.bufB = w.bufB[i+1:]
-		w.buf.Add(w.stage, w.level, line)
+		line := strings.TrimRight(string(w.partial[:i]), "\r")
+		w.partial = w.partial[i+1:]
+		w.emit(line)
 	}
 	// Flush very long partial lines to avoid unbounded buffering.
-	if len(w.bufB) > maxLineBytes {
-		w.buf.Add(w.stage, w.level, string(w.bufB))
-		w.bufB = nil
+	if len(w.partial) > maxLineBytes {
+		w.emit(string(w.partial))
+		w.partial = nil
 	}
 	return len(p), nil
 }
 
-func indexByte(b []byte, c byte) int {
-	for i, v := range b {
-		if v == c {
-			return i
-		}
+// Flush emits a trailing line that was not newline-terminated.
+func (w *stageWriter) Flush() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.partial) > 0 {
+		w.emit(string(w.partial))
+		w.partial = nil
 	}
-	return -1
+}
+
+func (w *stageWriter) emit(line string) {
+	if stage, ok := parseStageMarker(line); ok {
+		w.tracker.set(stage)
+		w.buf.Add(stage, "info", "=== stage: "+stage+" ===")
+		return
+	}
+	w.buf.Add(w.tracker.get(), w.level, line)
+}
+
+// parseStageMarker recognizes a marker line emitted by buildScript. Only the
+// stage names ForgeCI itself emits are accepted, so arbitrary build output
+// cannot invent new stages.
+func parseStageMarker(line string) (string, bool) {
+	if len(line) < 3 || line[0] != 0x1e || line[len(line)-1] != 0x1e {
+		return "", false
+	}
+	inner := line[1 : len(line)-1]
+	if !strings.HasPrefix(inner, stageMarkerPrefix) {
+		return "", false
+	}
+	name := strings.TrimPrefix(inner, stageMarkerPrefix)
+	switch name {
+	case "deps", "prepare", "configure", "compile", "check", "install":
+		return name, true
+	default:
+		return "", false
+	}
 }
 
 // AddReader reads r line by line into the buffer (used for command output

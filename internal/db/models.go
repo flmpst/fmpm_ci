@@ -129,8 +129,15 @@ type Pipeline struct {
 	Attachments    []string          `json:"attachments"`
 	Artifacts      []string          `json:"artifacts"`
 	TimeoutSeconds int               `json:"timeout_seconds"`
-	CreatedBy      string            `json:"created_by"`
-	CreatedAt      time.Time         `json:"created_at"`
+	// Network allows the build container to use the network. Build
+	// dependency installation needs it; plain builds should keep it off.
+	Network bool `json:"network"`
+	// DepsInstall is none, auto (install [depends].build with the image's
+	// package manager) or command (run DepsCommand).
+	DepsInstall string    `json:"deps_install"`
+	DepsCommand string    `json:"deps_command"`
+	CreatedBy   string    `json:"created_by"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 // Job is one build execution.

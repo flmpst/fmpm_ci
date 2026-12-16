@@ -32,6 +32,9 @@ type pipelineRequest struct {
 	Attachments    []string          `json:"attachments"`
 	Artifacts      []string          `json:"artifacts"`
 	TimeoutSeconds int               `json:"timeout_seconds"`
+	Network        bool              `json:"network"`
+	DepsInstall    string            `json:"deps_install"`
+	DepsCommand    string            `json:"deps_command"`
 }
 
 func validateGlob(p string) error {
@@ -96,6 +99,28 @@ func (s *Server) validatePipelineRequest(req *pipelineRequest) error {
 	if req.TimeoutSeconds < 30 || req.TimeoutSeconds > 7*24*3600 {
 		return fmt.Errorf("timeout_seconds must be between 30 and %d", 7*24*3600)
 	}
+	req.DepsInstall = strings.TrimSpace(req.DepsInstall)
+	switch req.DepsInstall {
+	case "", "none":
+		req.DepsInstall = "none"
+		req.DepsCommand = ""
+	case "auto":
+		// The runner installs [depends].build with the image's package
+		// manager, which needs network access to reach repositories.
+		if !req.Network {
+			return fmt.Errorf("deps_install = \"auto\" requires network = true")
+		}
+		req.DepsCommand = ""
+	case "command":
+		if strings.TrimSpace(req.DepsCommand) == "" {
+			return fmt.Errorf("deps_command is required when deps_install = \"command\"")
+		}
+		if len(req.DepsCommand) > 8192 {
+			return fmt.Errorf("deps_command must be at most 8192 bytes")
+		}
+	default:
+		return fmt.Errorf("deps_install must be none, auto or command")
+	}
 	return nil
 }
 
@@ -138,7 +163,9 @@ func (s *Server) handleCreatePipeline(w http.ResponseWriter, r *http.Request) {
 		OCIImage: req.OCIImage, Env: req.Env, Cron: req.Cron,
 		GitProvider: req.GitProvider, WebhookSecret: req.WebhookSecret,
 		BranchFilter: req.BranchFilter, Attachments: req.Attachments,
-		Artifacts: req.Artifacts, TimeoutSeconds: req.TimeoutSeconds, CreatedBy: u.ID,
+		Artifacts: req.Artifacts, TimeoutSeconds: req.TimeoutSeconds,
+		Network: req.Network, DepsInstall: req.DepsInstall, DepsCommand: req.DepsCommand,
+		CreatedBy: u.ID,
 	})
 	if err != nil {
 		writeError(w, http.StatusConflict, "pipeline name already exists")
@@ -181,6 +208,7 @@ func (s *Server) handleUpdatePipeline(w http.ResponseWriter, r *http.Request) {
 		GitProvider: req.GitProvider, WebhookSecret: req.WebhookSecret,
 		BranchFilter: req.BranchFilter, Attachments: req.Attachments,
 		Artifacts: req.Artifacts, TimeoutSeconds: req.TimeoutSeconds,
+		Network: req.Network, DepsInstall: req.DepsInstall, DepsCommand: req.DepsCommand,
 	})
 	if err != nil {
 		writeError(w, http.StatusConflict, "update pipeline failed: %v", err)
@@ -284,6 +312,13 @@ func (s *Server) createJobFromPipeline(p *db.Pipeline, userID string,
 		"recipe_name":     parsed.Name(),
 		"recipe_version":  parsed.Version(),
 	}
+	if p.Network {
+		params["network"] = "true"
+	}
+	if p.DepsInstall != "" && p.DepsInstall != "none" {
+		params["deps_install"] = p.DepsInstall
+		params["deps_command"] = p.DepsCommand
+	}
 	for k, v := range triggerParams {
 		params["param."+k] = v
 	}
@@ -321,6 +356,9 @@ func (s *Server) jobSpecFromJob(job *db.Job, leaseExpires time.Time) (*runnerJob
 		CacheScope:     job.CreatedBy,
 		TimeoutSeconds: timeout,
 		LeaseExpiresAt: leaseExpires,
+		Network:        job.Params["network"] == "true",
+		DepsInstall:    job.Params["deps_install"],
+		DepsCommand:    job.Params["deps_command"],
 	}
 	if spec.Image == "" {
 		spec.Image = parsed.EffectiveImage("")
@@ -354,6 +392,9 @@ type runnerJobSpec struct {
 	CacheScope     string             `json:"cache_scope,omitempty"`
 	TimeoutSeconds int                `json:"timeout_seconds"`
 	LeaseExpiresAt time.Time          `json:"lease_expires_at"`
+	Network        bool               `json:"network"`
+	DepsInstall    string             `json:"deps_install"`
+	DepsCommand    string             `json:"deps_command"`
 }
 
 type runnerAttachment struct {

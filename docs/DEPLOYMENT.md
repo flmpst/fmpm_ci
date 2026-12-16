@@ -10,8 +10,9 @@
 | 浏览器 | 现代 Chromium/Firefox/Safari（SSE、ES2022） |
 | 网络 | Runner 只需出站访问控制面 HTTPS；控制面无需访问 Runner |
 
-构建容器默认 `--network none`。若 Recipe 需要联网（下载依赖等），在 Runner
-配置中显式设置 `[oci] network = true`，并自行评估风险。
+构建容器默认 `--network none`。联网可以在两个层面放开：Runner 配置
+`[oci] network = true`（该节点所有任务）或 Pipeline 的 `network = true`
+（仅该 Pipeline 的任务）。构建依赖安装通常需要后者，见下文。
 
 ## 2. 安装控制面
 
@@ -181,6 +182,33 @@ Runner 可独立升级：滚动重启各节点即可；正在运行的任务会�
 
 Runner 密钥轮换：UI → Runners → Rotate key，把新 key 写入 state 文件
 （或 `FORGERUN_API_KEY`）后重启。撤销会立即使旧 key 失效并 requeue 其任务。
+
+### 构建依赖安装
+
+Recipe 的 `[depends].build` 是 pkgbuilder 兼容的元数据，列出编译期依赖；
+安装策略属于运行环境，在 Pipeline 的 **Build environment** 中配置：
+
+| `deps_install` | 行为 |
+| --- | --- |
+| `none`（默认） | 不安装；镜像必须已包含 gcc/make 等工具 |
+| `auto` | Runner 在构建容器内用镜像自带的包管理器安装 `[depends].build`（apk、apt-get、dnf、microdnf、yum、pacman、zypper）。必须同时 `network = true` |
+| `command` | 原样执行 `deps_command`；适合包名与发行版不一致、需要本地附件或自定义仓库的场景 |
+
+例如 Debian 系镜像把 pkgbuilder 的 `zlib` 映射为 `zlib1g-dev`：
+
+```json
+{
+  "deps_install": "command",
+  "network": true,
+  "deps_command": "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gcc make zlib1g-dev"
+}
+```
+
+Runner 会先执行依赖安装，再在同一容器内依次执行 recipe 阶段，因此安装的
+工具、导出的环境变量和 rootfs 变更对后续阶段可见。任务结束后容器销毁。
+启用依赖安装时 rootfs 可写；未启用时保持只读。Runner 节点访问镜像仓库
+或系统软件源如需代理，应在 Runner 的 systemd 环境中配置 `HTTPS_PROXY`
+（仅影响构建容器中的包管理器时，也可在 Pipeline env 中设置）。
 
 ## 4. 存储
 

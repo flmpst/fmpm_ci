@@ -164,6 +164,9 @@ type PipelineInput struct {
 	Attachments    []string
 	Artifacts      []string
 	TimeoutSeconds int
+	Network        bool
+	DepsInstall    string
+	DepsCommand    string
 	CreatedBy      string
 }
 
@@ -183,6 +186,12 @@ func (in *PipelineInput) normalize() {
 	if in.TimeoutSeconds <= 0 {
 		in.TimeoutSeconds = 6 * 3600
 	}
+	if in.DepsInstall == "" {
+		in.DepsInstall = "none"
+	}
+	if in.DepsInstall == "none" {
+		in.DepsCommand = ""
+	}
 }
 
 func (s *Store) CreatePipeline(in PipelineInput) (*Pipeline, error) {
@@ -196,39 +205,52 @@ func (s *Store) CreatePipeline(in PipelineInput) (*Pipeline, error) {
 		OCIImage: in.OCIImage, Env: in.Env, Cron: in.Cron, GitProvider: in.GitProvider,
 		WebhookSecret: in.WebhookSecret, BranchFilter: in.BranchFilter,
 		Attachments: in.Attachments, Artifacts: in.Artifacts,
-		TimeoutSeconds: in.TimeoutSeconds, CreatedBy: in.CreatedBy,
+		TimeoutSeconds: in.TimeoutSeconds, Network: in.Network,
+		DepsInstall: in.DepsInstall, DepsCommand: in.DepsCommand,
+		CreatedBy: in.CreatedBy,
 		CreatedAt: now(),
 	}
 	_, err := s.DB.Exec(`INSERT INTO pipelines (id, name, recipe_id, runner_labels, oci_image, env, cron,
-		git_provider, webhook_secret, branch_filter, attachments, artifacts, timeout_seconds, created_by, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		git_provider, webhook_secret, branch_filter, attachments, artifacts, timeout_seconds,
+		network, deps_install, deps_command, created_by, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.ID, p.Name, p.RecipeID, string(lj), p.OCIImage, string(ej), p.Cron,
 		p.GitProvider, p.WebhookSecret, p.BranchFilter, string(aj), string(fj),
-		p.TimeoutSeconds, p.CreatedBy, p.CreatedAt.UTC().Format(timeRFC3339Nano))
+		p.TimeoutSeconds, boolToInt(p.Network), p.DepsInstall, p.DepsCommand,
+		p.CreatedBy, p.CreatedAt.UTC().Format(timeRFC3339Nano))
 	if err != nil {
 		return nil, err
 	}
 	return p, nil
 }
 
-const pipelineCols = `id, name, recipe_id, runner_labels, oci_image, env, cron, git_provider, webhook_secret, branch_filter, attachments, artifacts, timeout_seconds, created_by, created_at`
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+const pipelineCols = `id, name, recipe_id, runner_labels, oci_image, env, cron, git_provider, webhook_secret, branch_filter, attachments, artifacts, timeout_seconds, network, deps_install, deps_command, created_by, created_at`
 
 func scanPipeline(row scanner) (*Pipeline, error) {
 	var (
-		p      Pipeline
-		lj, ej string
-		aj, fj string
-		c      string
+		p       Pipeline
+		lj, ej  string
+		aj, fj  string
+		network int
+		c       string
 	)
 	err := row.Scan(&p.ID, &p.Name, &p.RecipeID, &lj, &p.OCIImage, &ej, &p.Cron,
 		&p.GitProvider, &p.WebhookSecret, &p.BranchFilter, &aj, &fj,
-		&p.TimeoutSeconds, &p.CreatedBy, &c)
+		&p.TimeoutSeconds, &network, &p.DepsInstall, &p.DepsCommand, &p.CreatedBy, &c)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	p.Network = network != 0
 	_ = json.Unmarshal([]byte(lj), &p.RunnerLabels)
 	_ = json.Unmarshal([]byte(ej), &p.Env)
 	_ = json.Unmarshal([]byte(aj), &p.Attachments)

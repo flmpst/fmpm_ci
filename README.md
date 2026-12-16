@@ -106,6 +106,32 @@ Runner 在容器内提供 `WORKSPACE`、`SRCDIR`、`BUILDDIR`、`PKGDIR`、`LIBD
 `PKGNAME`、`PKGVER`、`PKGREL`、`ARCH`、`JOBS`、`HOME` 与 `CACHE_DIR`。
 用户级构建缓存按用户隔离挂载在 `/cache`。
 
+## 构建依赖
+
+`[depends].build` 保持 pkgbuilder 格式，只描述需要哪些编译期依赖；**如何安装**
+由 Pipeline 的 Build environment 决定：
+
+| 配置 | 行为 |
+| --- | --- |
+| `deps_install = "none"`（默认） | 镜像里必须已有 gcc、make 等工具 |
+| `deps_install = "auto"` | 用镜像自带的包管理器安装 `[depends].build`；需要 `network = true` |
+| `deps_install = "command"` | 执行自定义 `deps_command`，可映射包名或使用本地附件 |
+
+例如 Debian/Ubuntu 镜像中把 pkgbuilder 的 `zlib` 映射为 `zlib1g-dev`：
+
+```json
+{
+  "deps_install": "command",
+  "network": true,
+  "deps_command": "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gcc make zlib1g-dev"
+}
+```
+
+Runner 先安装依赖，再在**同一个容器**内执行 recipe 的所有阶段，因此安装的
+工具、导出的变量和 rootfs 变更对后续阶段可见；任务结束容器即销毁。启用依赖
+安装时该任务容器的 rootfs 可写，未启用时保持只读。自动模式支持 apk、apt-get、
+dnf、microdnf、yum、pacman 与 zypper，包名必须与镜像发行版一致。
+
 ## 开发
 
 ```bash

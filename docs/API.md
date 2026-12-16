@@ -94,12 +94,24 @@ Recipe 为 pkgbuilder meta v2 兼容格式；创建时服务端解析并保存
   "branch_filter": "main",
   "attachments": ["attachment-uuid"],
   "artifacts": ["out/*.tar.gz", "pkg/**/*.pkg.tar.*"],
-  "timeout_seconds": 21600
+  "timeout_seconds": 21600,
+  "network": false,
+  "deps_install": "none",
+  "deps_command": ""
 }
 ```
 
 约束：`timeout_seconds` 30–604800；产物 glob 必须为 workspace 相对路径
 （拒绝绝对路径、反斜杠、`..`、NUL）。
+
+依赖安装字段：
+
+- `deps_install`：`none`（默认）、`auto` 或 `command`。
+- `auto` 由 Runner 用镜像的包管理器安装 recipe 的 `[depends].build`，必须
+  `network = true`，否则返回 422。
+- `command` 需要非空 `deps_command`（≤8192 字节），在第一个构建阶段前执行。
+- `network`：允许构建容器联网；默认 false（`--network none`）。
+- 这些字段在触发构建时快照进 job，后续修改 Pipeline 不影响已排队任务。
 
 ## Job / 日志 / 产物
 
@@ -158,7 +170,9 @@ data: {"status":"success"}
 | GET | `/runner/attachments/{sha256}` | 下载附件（校验 SHA-256） |
 
 服务端只允许任务当前持有者上报完成/状态，终态不可覆盖。
-`JobSpec` 额外包含 `cache_scope`（用户 ID），Runner 据此挂载该用户独占的缓存。
+`JobSpec` 额外包含 `cache_scope`（用户 ID）、`network`、`deps_install` 与
+`deps_command`。Runner 据此决定是否联网、是否先安装构建依赖以及是否允许
+写容器 rootfs。
 
 ## Webhook
 

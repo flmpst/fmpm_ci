@@ -85,11 +85,13 @@ go vet ./...                # 静态检查
 
 API 测试覆盖：并发领取不同任务、标签过滤、离线 requeue/lost 恢复、
 心跳取消、越权完成请求、Webhook 签名与去重、附件去重、路径校验、
-SSE 重放、登录限速、RBAC。
+SSE 重放、登录限速、RBAC、依赖安装字段校验与任务快照、Runner 日志序列去重。
 
 真实端到端验收需要一个 rootless Podman 环境：启动控制面 → 初始化管理员 →
 配对 Runner → 上传附件/Recipe → 创建 Pipeline → 触发构建 → 观察 SSE →
-下载产物。超时路径使用 30 秒 Pipeline 超时 + 长睡眠 Recipe 验证。
+下载产物。验收脚本会用 `deps_install = "command"` 在构建容器 rootfs 写入
+标记，并在后续阶段断言标记存在，以验证依赖安装与构建阶段共享同一容器。
+超时路径使用 30 秒 Pipeline 超时 + 长睡眠 Recipe 验证。
 
 更多文档：
 

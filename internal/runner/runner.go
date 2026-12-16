@@ -441,52 +441,63 @@ func (r *Runner) executeJob(ctx context.Context, spec *runnerproto.JobSpec) {
 		fail(errors.New("recipe has no build commands"))
 		return
 	}
+
+	depsScript, err := buildDepsScript(parsed, spec.DepsInstall, spec.DepsCommand)
+	if err != nil {
+		logBuf.Add("prepare", "error", err.Error())
+		fail(err)
+		return
+	}
+	steps := make([]buildStep, 0, len(stages)+1)
+	if depsScript != "" {
+		steps = append(steps, buildStep{Name: "deps", Command: depsScript})
+		logBuf.Add("deps", "info", fmt.Sprintf(
+			"installing build dependencies (mode=%s, %d declared in [depends].build)",
+			spec.DepsInstall, len(parsed.Depends.Build)))
+		if !spec.Network && !r.cfg.OCI.Network {
+			logBuf.Add("deps", "warn", "network is disabled; installation only works from packages already in the image")
+		}
+	}
+	for _, st := range stages {
+		steps = append(steps, buildStep{Name: st.Name, Command: st.Command})
+		logBuf.Add(st.Name, "info", st.Command)
+	}
+
 	mounts := []oci.Mount{{Source: jobDir, Target: "/workspace"}}
 	if cacheDir != "" {
 		mounts = append(mounts, oci.Mount{Source: cacheDir, Target: "/cache"})
 	}
-	var runErr error
-	for _, st := range stages {
-		if ctx.Err() != nil {
-			runErr = context.Cause(ctx)
-			if runErr == nil {
-				runErr = ctx.Err()
-			}
-			break
-		}
-		logBuf.Add(st.Name, "info", "=== stage: "+st.Name+" ===")
-		logBuf.Add(st.Name, "info", st.Command)
-		runCtx, cancel := context.WithCancel(ctx)
-		containerName := containerName(jobID, st.Name)
-		err := r.rt.Run(runCtx, oci.Spec{
-			Image:        spec.Image,
-			Name:         containerName,
-			Workdir:      workspace(srcDir),
-			Commands:     []string{st.Command},
-			Env:          env,
-			Network:      r.cfg.OCI.Network,
-			CPUs:         r.cfg.OCI.CPUs,
-			MemoryMB:     r.cfg.OCI.MemoryMB,
-			PidsLimit:    r.cfg.OCI.PidsLimit,
-			Mounts:       mounts,
-			ReadOnlyRoot: true,
-			Stdout:       logBuf.Writer(st.Name, "info"),
-			Stderr:       logBuf.Writer(st.Name, "error"),
-		})
-		cancel()
-		if err != nil {
-			runErr = fmt.Errorf("stage %s: %w", st.Name, err)
-			break
-		}
+
+	// Every step runs in one container so dependency installs, exported
+	// variables and any other rootfs changes persist across stages. Stage
+	// markers in the script keep log attribution intact.
+	tracker := newStageTracker(steps[0].Name)
+	stdout := &stageWriter{buf: logBuf, tracker: tracker, level: "info"}
+	stderr := &stageWriter{buf: logBuf, tracker: tracker, level: "error"}
+	runErr := r.rt.Run(ctx, oci.Spec{
+		Image:        spec.Image,
+		Name:         containerName(jobID, "build"),
+		Workdir:      workspace(srcDir),
+		Commands:     []string{buildScript(steps)},
+		Env:          env,
+		Network:      spec.Network || r.cfg.OCI.Network,
+		CPUs:         r.cfg.OCI.CPUs,
+		MemoryMB:     r.cfg.OCI.MemoryMB,
+		PidsLimit:    r.cfg.OCI.PidsLimit,
+		Mounts:       mounts,
+		ReadOnlyRoot: depsScript == "",
+		Stdout:       stdout,
+		Stderr:       stderr,
+	})
+	stdout.Flush()
+	stderr.Flush()
+	if runErr != nil {
+		runErr = fmt.Errorf("stage %s: %w", tracker.get(), runErr)
 	}
 
 	if runErr != nil {
 		logBuf.Add("build", "error", runErr.Error())
-		if errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
-			fail(runErr)
-		} else {
-			fail(runErr)
-		}
+		fail(runErr)
 		return
 	}
 
