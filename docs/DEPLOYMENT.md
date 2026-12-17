@@ -205,10 +205,11 @@ Recipe 的 `[depends].build` 是 pkgbuilder 兼容的元数据，列出编译期
 ```
 
 Runner 会先执行依赖安装，再在同一容器内依次执行 recipe 阶段，因此安装的
-工具、导出的环境变量和 rootfs 变更对后续阶段可见。任务结束后容器销毁。
-启用依赖安装时 rootfs 可写；未启用时保持只读。Runner 节点访问镜像仓库
-或系统软件源如需代理，应在 Runner 的 systemd 环境中配置 `HTTPS_PROXY`
-（仅影响构建容器中的包管理器时，也可在 Pipeline env 中设置）。
+工具、导出的环境变量和 rootfs 变更对后续阶段可见；每个 recipe 阶段开始时
+回到 `$SRCDIR`。任务结束后容器销毁。启用依赖安装时 rootfs 可写；未启用时
+保持只读。Runner 进程的 `HTTPS_PROXY` 用于节点侧拉取镜像；若容器内的包
+管理器需要代理，请在 Pipeline 的 `env` 中设置 `HTTP_PROXY`/`HTTPS_PROXY`
+（并启用 `network`）。
 
 ## 4. 存储
 

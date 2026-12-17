@@ -9,7 +9,7 @@ func TestBuildScriptEmitsStageMarkers(t *testing.T) {
 	script := buildScript([]buildStep{
 		{Name: "deps", Command: "echo deps"},
 		{Name: "compile", Command: "echo build"},
-	})
+	}, "/workspace/src")
 	if !strings.HasPrefix(script, "set -eu\n") {
 		t.Fatalf("script must fail fast:\n%s", script)
 	}
@@ -22,6 +22,14 @@ func TestBuildScriptEmitsStageMarkers(t *testing.T) {
 		if !strings.Contains(script, want) {
 			t.Errorf("script missing %q:\n%s", want, script)
 		}
+	}
+	// Recipe stages reset cwd to the source tree; deps runs in the initial cwd.
+	if strings.Contains(script, "cd -- '/workspace/src'\nprintf '\\036FORGECI-STAGE:deps") {
+		t.Errorf("deps step should not cd:\n%s", script)
+	}
+	wantCD := "printf '\\036FORGECI-STAGE:compile\\036\\n'\ncd -- '/workspace/src'\necho build"
+	if !strings.Contains(script, wantCD) {
+		t.Errorf("compile step missing cwd reset %q:\n%s", wantCD, script)
 	}
 }
 

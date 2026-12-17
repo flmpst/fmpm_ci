@@ -8,7 +8,7 @@
 │  REST /api/v1 + SSE /api/v1/jobs/{id}/logs/stream                          │
 │  认证会话 · RBAC · OIDC · Webhook 验签/去重                                 │
 │  Recipe 解析/验证 · Pipeline 快照 · 附件（内容寻址）                        │
-│  Scheduler：Cron、Lease、离线检测、Lost 恢复、保留期清理                     │
+│  Scheduler：Cron、Lease、离线检测、Lost 恢复、会话/令牌清理                     │
 │  SQLite（默认）/ PostgreSQL · 内嵌迁移                                      │
 └──────────────▲────────────────────────────────────┬────────────────────────┘
                │ HTTPS：注册/心跳/轮询/日志/产物      │ 下发 JobSpec
@@ -19,7 +19,7 @@
 │  心跳 + Lease 续约 + 取消检查                                               │
 │  Job 工作区：源码下载/校验/解包、附件放置、每用户缓存                        │
 │  OCI Runtime（rootless Podman 默认；Docker 适配器预留）                     │
-│  分阶段命令、日志批量上报、产物收集/上传                                     │
+│  依赖安装 + 共享容器阶段、日志批量上报、产物收集/上传                        │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -64,6 +64,9 @@ queued → assigned → preparing → running → uploading → success
   对后续阶段可见。每步失败即中止，Runner 持续检查取消/超时。
 - **uploading**：按 pipeline 的 glob 收集 workspace 内文件，逐个计算 SHA-256
   并流式上传到存储 Provider。
+
+产物保留期清理由 `POST /api/v1/storage/cleanup`（Settings 页或外部定时任务）
+触发，Scheduler 负责过期会话、配对令牌和 Webhook 去重记录的清理。
 - **终态**：Runner 通过 `complete` 上报；服务端拒绝非持有者的完成请求，
   且终态不可被覆盖。
 

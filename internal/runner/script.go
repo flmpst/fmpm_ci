@@ -20,11 +20,20 @@ type buildStep struct {
 // preceded by a stage marker consumed by stageWriter, so all commands share one
 // container (dependency installs and exported variables persist) while logs
 // stay attributed to the stage that produced them.
-func buildScript(steps []buildStep) string {
+//
+// Every recipe stage starts in workdir, matching the previous behaviour where
+// each stage ran in a fresh shell. Without this, a `cd` in one stage would
+// silently change the working directory of later stages. The dependency step
+// runs first from the container's initial workdir; environment variables
+// exported by earlier steps still persist.
+func buildScript(steps []buildStep, workdir string) string {
 	var b strings.Builder
 	b.WriteString("set -eu\n")
-	for _, s := range steps {
+	for i, s := range steps {
 		fmt.Fprintf(&b, "printf '\\036%s%s\\036\\n'\n", stageMarkerPrefix, s.Name)
+		if i > 0 && workdir != "" {
+			fmt.Fprintf(&b, "cd -- %s\n", shellQuote(workdir))
+		}
 		b.WriteString(s.Command)
 		b.WriteString("\n")
 	}

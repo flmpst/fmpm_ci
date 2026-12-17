@@ -478,7 +478,7 @@ func (r *Runner) executeJob(ctx context.Context, spec *runnerproto.JobSpec) {
 		Image:        spec.Image,
 		Name:         containerName(jobID, "build"),
 		Workdir:      workspace(srcDir),
-		Commands:     []string{buildScript(steps)},
+		Commands:     []string{buildScript(steps, workspace(srcDir))},
 		Env:          env,
 		Network:      spec.Network || r.cfg.OCI.Network,
 		CPUs:         r.cfg.OCI.CPUs,
@@ -496,7 +496,7 @@ func (r *Runner) executeJob(ctx context.Context, spec *runnerproto.JobSpec) {
 	}
 
 	if runErr != nil {
-		logBuf.Add("build", "error", runErr.Error())
+		logBuf.Add(tracker.get(), "error", runErr.Error())
 		fail(runErr)
 		return
 	}

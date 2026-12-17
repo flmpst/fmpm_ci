@@ -9,8 +9,9 @@ ForgeCI 是一个独立、Recipe 驱动的分布式 CI/CD 平台，面向 LFS、
 - **Pipeline**：固定 Recipe 版本，选择 OCI 镜像、Runner 标签、附件、环境变量、
   产物 glob、超时；支持手动、Cron、GitHub/GitLab/Gitea Webhook。
 - **Runner**：一次性配对令牌 → 长期凭据；心跳、Lease、失联恢复、取消、超时。
-- **执行隔离**：每任务独立 workspace 与容器，rootless Podman，rootfs 只读，
-  `--network none`（默认）、CPU/内存/PID 限制、无 Runner 凭据、无宿主敏感目录。
+- **执行隔离**：每任务独立 workspace 与容器，rootless Podman，rootfs 默认只读
+  （安装构建依赖时可写），`--network none`（默认）、CPU/内存/PID 限制、
+  无 Runner 凭据、无宿主敏感目录。
 - **控制面**：Go + SQLite（默认）/PostgreSQL；REST + SSE；单二进制内嵌 Vue 3 前端。
 - **前端**：Vue 3 + TypeScript + Vite + M3UI Vue + Tailwind CSS 4，Material 3，
   明暗主题，响应式。
@@ -128,8 +129,9 @@ Runner 在容器内提供 `WORKSPACE`、`SRCDIR`、`BUILDDIR`、`PKGDIR`、`LIBD
 ```
 
 Runner 先安装依赖，再在**同一个容器**内执行 recipe 的所有阶段，因此安装的
-工具、导出的变量和 rootfs 变更对后续阶段可见；任务结束容器即销毁。启用依赖
-安装时该任务容器的 rootfs 可写，未启用时保持只读。自动模式支持 apk、apt-get、
+工具、导出的变量和 rootfs 变更对后续阶段可见；每个 recipe 阶段开始时仍会
+回到源码目录（`$SRCDIR`）。任务结束容器即销毁。启用依赖安装时该任务容器的
+rootfs 可写，未启用时保持只读。自动模式支持 apk、apt-get、
 dnf、microdnf、yum、pacman 与 zypper，包名必须与镜像发行版一致。
 
 ## 开发
