@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -46,6 +47,7 @@ type Server struct {
 	secure    bool
 	login     *loginLimiter
 	now       func() time.Time
+	setupMu   sync.Mutex
 }
 
 // New builds the API server. webFS may be nil during tests; when set it
@@ -96,7 +98,6 @@ func (s *Server) routes() http.Handler {
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
 	r.Use(s.logRequests)
-	r.Use(middleware.Timeout(60 * time.Second))
 
 	r.Get("/api/v1/health", s.handleHealth)
 	r.Get("/api/v1/setup/status", s.handleSetupStatus)

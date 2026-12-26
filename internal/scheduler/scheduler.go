@@ -22,12 +22,13 @@ type Scheduler struct {
 	enqueue    func(*db.Pipeline) error
 	runnerLost func(string)
 
-	cron    *cron.Cron
-	mu      sync.Mutex
-	entries map[string]cron.EntryID
-	stop    chan struct{}
-	done    chan struct{}
-	started bool
+	cron     *cron.Cron
+	mu       sync.Mutex
+	entries  map[string]cron.EntryID
+	cronSpec map[string]string
+	stop     chan struct{}
+	done     chan struct{}
+	started  bool
 }
 
 // New creates a scheduler. enqueue starts a job for a cron-triggered
@@ -40,10 +41,11 @@ func New(store *db.Store, cfg *config.Server, logger *slog.Logger,
 	return &Scheduler{
 		store: store, cfg: cfg, log: logger,
 		enqueue: enqueue, runnerLost: runnerLost,
-		cron:    cron.New(cron.WithChain(cron.SkipIfStillRunning(cron.DefaultLogger))),
-		entries: map[string]cron.EntryID{},
-		stop:    make(chan struct{}),
-		done:    make(chan struct{}),
+		cron:     cron.New(cron.WithChain(cron.SkipIfStillRunning(cron.DefaultLogger))),
+		entries:  map[string]cron.EntryID{},
+		cronSpec: map[string]string{},
+		stop:     make(chan struct{}),
+		done:     make(chan struct{}),
 	}
 }
 
@@ -145,8 +147,13 @@ func (s *Scheduler) refreshCron() {
 	seen := map[string]bool{}
 	for _, p := range pipelines {
 		seen[p.ID] = true
-		if _, ok := s.entries[p.ID]; ok {
-			continue
+		if oldID, ok := s.entries[p.ID]; ok {
+			if s.cronSpec[p.ID] == p.Cron {
+				continue
+			}
+			s.cron.Remove(oldID)
+			delete(s.entries, p.ID)
+			delete(s.cronSpec, p.ID)
 		}
 		p := p
 		id, err := s.cron.AddFunc(p.Cron, func() {
@@ -161,11 +168,13 @@ func (s *Scheduler) refreshCron() {
 			continue
 		}
 		s.entries[p.ID] = id
+		s.cronSpec[p.ID] = p.Cron
 	}
 	for id, entry := range s.entries {
 		if !seen[id] {
 			s.cron.Remove(entry)
 			delete(s.entries, id)
+			delete(s.cronSpec, id)
 		}
 	}
 }

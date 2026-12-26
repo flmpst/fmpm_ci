@@ -193,8 +193,8 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		fail("ID token has no subject")
 		return
 	}
-	if !s.oidcDomainAllowed(claims.Email) {
-		fail("your email domain is not allowed to sign in")
+	if len(s.oidc.cfg.AllowedDomains) > 0 && (!claims.EmailVerified || !s.oidcDomainAllowed(claims.Email)) {
+		fail("your verified email domain is not allowed to sign in")
 		return
 	}
 

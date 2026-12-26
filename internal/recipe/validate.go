@@ -119,6 +119,9 @@ func (r *Recipe) normalizeAndValidate() error {
 			add(field+".url", "must not contain control characters")
 		}
 		isHTTP := strings.HasPrefix(src.URL, "http://") || strings.HasPrefix(src.URL, "https://")
+		if strings.TrimSpace(src.URL) != "" && !isHTTP {
+			add(field+".url", "must use http:// or https:// scheme")
+		}
 		if isHTTP && !src.SkipVerify && strings.TrimSpace(src.SHA256) == "" {
 			add(field+".sha256", "is required for HTTP/HTTPS sources (or set skip_verify = true)")
 		}

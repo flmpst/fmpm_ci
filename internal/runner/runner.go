@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -38,6 +39,7 @@ type Runner struct {
 
 	mu      sync.Mutex
 	running map[string]*jobRun
+	jobsWG  sync.WaitGroup
 }
 
 type jobRun struct {
@@ -91,6 +93,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	<-ctx.Done()
 	hbCancel()
 	wg.Wait()
+	r.jobsWG.Wait()
 	return nil
 }
 
@@ -253,8 +256,10 @@ func (r *Runner) startJob(parent context.Context, spec *runnerproto.JobSpec, rel
 	r.running[spec.JobID] = run
 	r.mu.Unlock()
 
+	r.jobsWG.Add(1)
 	go func() {
 		defer func() {
+			r.jobsWG.Done()
 			timeoutCancel()
 			cancel(nil)
 			release()
@@ -413,7 +418,7 @@ func (r *Runner) executeJob(ctx context.Context, spec *runnerproto.JobSpec) {
 		"BUILDDIR":  workspace(buildDir),
 		"PKGDIR":    workspace(pkgDir),
 		"LIBDIR":    target.LibDir,
-		"JOBS":      fmt.Sprintf("%d", runtime.NumCPU()),
+		"JOBS":      fmt.Sprintf("%d", effectiveJobs(r.cfg.OCI.CPUs)),
 		"PKGNAME":   parsed.Name(),
 		"PKGVER":    parsed.Version(),
 		"PKGREL":    fmt.Sprintf("%d", parsed.Package.Release),
@@ -580,7 +585,7 @@ func (r *Runner) fetchSources(ctx context.Context, jobDir, srcDir string, parsed
 			}
 			continue
 		}
-		if err := extractArchive(dest, srcDir); err != nil {
+		if err := extractArchive(ctx, dest, srcDir); err != nil {
 			return fmt.Errorf("extract %s: %w", name, err)
 		}
 	}
@@ -641,8 +646,62 @@ func (r *Runner) placeAttachments(ctx context.Context, jobDir string, spec *runn
 	return nil
 }
 
+const maxSourceDownloadBytes int64 = 4 << 30 // 4 GiB
+
+func effectiveJobs(ociCPUs float64) int {
+	if ociCPUs >= 1 {
+		return int(ociCPUs)
+	}
+	if ociCPUs > 0 {
+		return 1
+	}
+	if n := runtime.NumCPU(); n > 0 {
+		return n
+	}
+	return 1
+}
+
+func isBlockedIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast()
+}
+
+func safeDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	var lastErr error
+	for _, ip := range ips {
+		if isBlockedIP(ip.IP) {
+			return nil, fmt.Errorf("blocked download address %s (%s)", host, ip.IP)
+		}
+		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.IP.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		lastErr = err
+	}
+	if lastErr != nil {
+		return nil, lastErr
+	}
+	return nil, fmt.Errorf("no routable address for %s", host)
+}
+
 // download streams url to dest, verifying sha256 unless skipVerify.
 func (r *Runner) download(ctx context.Context, rawURL, dest, wantSHA string, skipVerify bool) (string, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", fmt.Errorf("unsupported source URL scheme: %q", rawURL)
+	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o750); err != nil {
 		return "", err
 	}
@@ -650,7 +709,7 @@ func (r *Runner) download(ctx context.Context, rawURL, dest, wantSHA string, ski
 	if err != nil {
 		return "", err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := r.downloadClient().Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -658,15 +717,23 @@ func (r *Runner) download(ctx context.Context, rawURL, dest, wantSHA string, ski
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("HTTP %s", resp.Status)
 	}
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	lowerDest := strings.ToLower(dest)
+	if strings.HasPrefix(ct, "text/html") && !strings.HasSuffix(lowerDest, ".html") && !strings.HasSuffix(lowerDest, ".htm") {
+		return "", fmt.Errorf("unexpected HTML response (%s) for %s", ct, filepath.Base(dest))
+	}
 	tmp := dest + ".part"
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o640)
 	if err != nil {
 		return "", err
 	}
 	h := sha256.New()
-	_, err = io.Copy(io.MultiWriter(f, h), resp.Body)
+	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, maxSourceDownloadBytes+1))
 	if cerr := f.Close(); err == nil {
 		err = cerr
+	}
+	if err == nil && n > maxSourceDownloadBytes {
+		err = fmt.Errorf("source download exceeded %d byte limit", maxSourceDownloadBytes)
 	}
 	if err != nil {
 		os.Remove(tmp)
@@ -684,8 +751,26 @@ func (r *Runner) download(ctx context.Context, rawURL, dest, wantSHA string, ski
 	return sum, nil
 }
 
-// downloadClient returns the HTTP client used for source downloads.
-func (r *Runner) downloadClient() *http.Client { return http.DefaultClient }
+// downloadClient returns the SSRF-hardened HTTP client used for source downloads.
+func (r *Runner) downloadClient() *http.Client {
+	return &http.Client{
+		Timeout: 15 * time.Minute,
+		Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			DialContext:           safeDialContext,
+			ResponseHeaderTimeout: 30 * time.Second,
+		},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("stopped after 10 redirects")
+			}
+			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+				return fmt.Errorf("blocked redirect to scheme %q", req.URL.Scheme)
+			}
+			return nil
+		},
+	}
+}
 
 // collectArtifacts uploads files matching the pipeline's globs.
 func (r *Runner) collectArtifacts(ctx context.Context, jobDir string, spec *runnerproto.JobSpec, logs *LogBuffer) (int, error) {
@@ -770,22 +855,30 @@ func singleTopDir(root string) string {
 	return filepath.Join(root, entries[0].Name())
 }
 
-func extractArchive(file, dest string) error {
-	lower := strings.ToLower(file)
+func extractArchive(ctx context.Context, file, dest string) error {
+	absFile, err := filepath.Abs(file)
+	if err != nil {
+		return err
+	}
+	absDest, err := filepath.Abs(dest)
+	if err != nil {
+		return err
+	}
+	lower := strings.ToLower(absFile)
 	switch {
 	case strings.HasSuffix(lower, ".zip"):
-		return runExtract("unzip", "-q", "-o", file, "-d", dest)
+		return runExtract(ctx, "unzip", "-q", "-o", "--", absFile, "-d", absDest)
 	case strings.HasSuffix(lower, ".tar"), strings.Contains(lower, ".tar."), strings.HasSuffix(lower, ".tgz"),
 		strings.HasSuffix(lower, ".txz"), strings.HasSuffix(lower, ".tbz2"):
-		return runExtract("tar", "-xf", file, "-C", dest)
+		return runExtract(ctx, "tar", "--no-same-owner", "--no-same-permissions", "-xf", absFile, "-C", absDest)
 	default:
 		// Unknown archive type: keep the file in the source directory.
-		return copyFile(file, filepath.Join(dest, filepath.Base(file)), 0o640)
+		return copyFile(absFile, filepath.Join(absDest, filepath.Base(absFile)), 0o640)
 	}
 }
 
-func runExtract(bin string, args ...string) error {
-	out, err := exec.Command(bin, args...).CombinedOutput()
+func runExtract(ctx context.Context, bin string, args ...string) error {
+	out, err := exec.CommandContext(ctx, bin, args...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%s: %v: %s", bin, err, strings.TrimSpace(string(out)))
 	}

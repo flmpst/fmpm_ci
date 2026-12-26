@@ -67,6 +67,8 @@ type setupRequest struct {
 }
 
 func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
+	s.setupMu.Lock()
+	defer s.setupMu.Unlock()
 	n, err := s.store.CountUsers()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "database error")

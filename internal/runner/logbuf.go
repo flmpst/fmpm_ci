@@ -69,12 +69,14 @@ func (b *LogBuffer) Flush(ctx context.Context) error {
 	if err := b.send(ctx, b.jobID, batch); err != nil {
 		return err
 	}
+	lastSentSeq := batch[len(batch)-1].Seq
 	b.mu.Lock()
-	// Remove the first len(batch) entries if they are still the prefix.
-	if len(b.pending) >= len(batch) {
-		b.pending = b.pending[len(batch):]
-	} else {
-		b.pending = nil
+	drop := 0
+	for drop < len(b.pending) && b.pending[drop].Seq <= lastSentSeq {
+		drop++
+	}
+	if drop > 0 {
+		b.pending = b.pending[drop:]
 	}
 	b.mu.Unlock()
 	return nil
