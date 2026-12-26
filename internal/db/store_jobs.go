@@ -172,8 +172,9 @@ func (s *Store) UpdateJobStatus(id, status, errMsg string) error {
 
 // StartJob marks a leased job as preparing and records the start time.
 func (s *Store) StartJob(id, runnerID string) error {
-	_, err := s.DB.Exec(`UPDATE jobs SET status = ?, started_at = ?, runner_id = ? WHERE id = ?`,
-		JobPreparing, now().UTC().Format(timeRFC3339Nano), runnerID, id)
+	_, err := s.DB.Exec(`UPDATE jobs SET status = ?, started_at = ?, runner_id = ? WHERE id = ? AND status NOT IN (?, ?, ?, ?, ?)`,
+		JobPreparing, now().UTC().Format(timeRFC3339Nano), runnerID, id,
+		JobSuccess, JobFailed, JobCancelled, JobTimeout, JobLost)
 	return err
 }
 
@@ -185,8 +186,9 @@ func (s *Store) FinishJob(id, status, errMsg string) error {
 // FinishJobWithMetrics writes a terminal status plus resource usage.
 func (s *Store) FinishJobWithMetrics(id, status, errMsg string, durationSeconds float64, peakMemoryBytes int64) error {
 	_, err := s.DB.Exec(`UPDATE jobs SET status = ?, error_msg = ?, finished_at = ?,
-		duration_seconds = ?, peak_memory_bytes = ? WHERE id = ?`,
-		status, errMsg, now().UTC().Format(timeRFC3339Nano), durationSeconds, peakMemoryBytes, id)
+		duration_seconds = ?, peak_memory_bytes = ? WHERE id = ? AND status NOT IN (?, ?, ?, ?, ?)`,
+		status, errMsg, now().UTC().Format(timeRFC3339Nano), durationSeconds, peakMemoryBytes, id,
+		JobSuccess, JobFailed, JobCancelled, JobTimeout, JobLost)
 	return err
 }
 
@@ -194,8 +196,8 @@ func (s *Store) FinishJobWithMetrics(id, status, errMsg string, durationSeconds 
 // labels. It returns nil when no matching job is available.
 func (s *Store) LeaseJob(runnerID, runnerArch string, labels []string, leaseFor time.Duration) (*Job, error) {
 	rows, err := s.DB.Query(`SELECT id, pipeline_id, params FROM jobs
-		WHERE status IN (?, ?)
-		ORDER BY created_at ASC LIMIT 100`, JobQueued, JobLost)
+		WHERE status = ?
+		ORDER BY created_at ASC LIMIT 100`, JobQueued)
 	if err != nil {
 		return nil, err
 	}
@@ -258,9 +260,9 @@ func (s *Store) LeaseJob(runnerID, runnerArch string, labels []string, leaseFor 
 			continue
 		}
 		res, err := s.DB.Exec(`UPDATE jobs SET status = ?, runner_id = ?, attempt = attempt + 1, lease_expires_at = ?
-			WHERE id = ? AND status IN (?, ?)`,
+			WHERE id = ? AND status = ?`,
 			JobAssigned, runnerID, now().Add(leaseFor).UTC().Format(timeRFC3339Nano),
-			c.id, JobQueued, JobLost)
+			c.id, JobQueued)
 		if err != nil {
 			return nil, err
 		}
@@ -314,12 +316,10 @@ func (s *Store) RecoverLostJobs(nowTime time.Time, maxAttempts int) ([]string, e
 				return nil, err
 			}
 		} else {
-			// JobLost stays eligible for LeaseJob, and clearing the lease
-			// prevents this row from being selected again before it is
-			// reclaimed by a runner.
+			// Requeue to JobQueued so JobLost remains strictly terminal.
 			if _, err := s.DB.Exec(`UPDATE jobs SET status = ?, error_msg = ?, runner_id = '',
 				lease_expires_at = NULL WHERE id = ? AND status IN (?, ?, ?, ?, ?)`,
-				JobLost, "lease expired; requeued", l.id,
+				JobQueued, "lease expired; requeued", l.id,
 				JobAssigned, JobPreparing, JobRunning, JobUploading, JobQueued); err != nil {
 				return nil, err
 			}
@@ -353,7 +353,7 @@ func (s *Store) RequeueRunnerJobs(runnerID, reason string) ([]string, error) {
 	for _, id := range ids {
 		if _, err := s.DB.Exec(`UPDATE jobs SET status = ?, error_msg = ?, runner_id = '',
 			lease_expires_at = NULL WHERE id = ? AND status IN (?, ?, ?, ?)`,
-			JobLost, reason, id, JobAssigned, JobPreparing, JobRunning, JobUploading); err != nil {
+			JobQueued, reason, id, JobAssigned, JobPreparing, JobRunning, JobUploading); err != nil {
 			return nil, err
 		}
 	}

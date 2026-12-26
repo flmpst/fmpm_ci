@@ -200,14 +200,14 @@ func (s *Server) handleRunnerRegister(w http.ResponseWriter, r *http.Request) {
 	if req.Arch == "" {
 		req.Arch = "amd64"
 	}
+	if err := s.store.MarkPairTokenUsed(pt.ID); err != nil {
+		writeError(w, http.StatusUnauthorized, "invalid or already used pairing token")
+		return
+	}
 	key := authn.RunnerAPIKey()
 	run, err := s.store.CreateRunner(req.Name, authn.HashToken(key), req.Labels, req.Capabilities, req.Arch)
 	if err != nil {
 		writeError(w, http.StatusConflict, "runner name already registered")
-		return
-	}
-	if err := s.store.MarkPairTokenUsed(pt.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "consume pairing token: %v", err)
 		return
 	}
 	_ = s.store.UpdateRunnerHeartbeat(run.ID, s.now())

@@ -70,6 +70,12 @@ func (s *Server) validatePipelineRequest(req *pipelineRequest) error {
 			return fmt.Errorf("runner_labels must not contain empty values")
 		}
 	}
+	if req.OCIImage != "" {
+		img := strings.TrimSpace(req.OCIImage)
+		if img != req.OCIImage || strings.HasPrefix(img, "-") || strings.ContainsAny(img, " \t\r\n") {
+			return fmt.Errorf("oci_image must not start with '-' or contain whitespace")
+		}
+	}
 	if req.Cron != "" {
 		if _, err := cron.ParseStandard(req.Cron); err != nil {
 			return fmt.Errorf("invalid cron expression: %v", err)
@@ -227,7 +233,7 @@ func (s *Server) handleDeletePipeline(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "pipeline not found")
 		return
 	}
-	jobs, err := s.store.ListJobs(db.JobFilter{PipelineID: id, Limit: 1})
+	jobs, err := s.store.ListJobs(db.JobFilter{PipelineID: id, Limit: 1000})
 	if err == nil && len(jobs) > 0 {
 		for _, j := range jobs {
 			if !db.TerminalStates[j.Status] {

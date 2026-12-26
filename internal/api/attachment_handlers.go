@@ -146,11 +146,19 @@ func (s *Server) serveAttachmentFile(w http.ResponseWriter, r *http.Request, a *
 	if ctype == "" {
 		ctype = "application/octet-stream"
 	}
-	w.Header().Set("Content-Type", ctype)
-	disposition := "attachment"
-	if inline {
-		disposition = "inline"
+	mediaType, _, _ := mime.ParseMediaType(ctype)
+	safeInline := false
+	switch mediaType {
+	case "image/png", "image/jpeg", "image/webp", "image/gif", "text/plain":
+		safeInline = true
 	}
+	disposition := "attachment"
+	if inline && safeInline {
+		disposition = "inline"
+	} else if !safeInline {
+		ctype = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", ctype)
 	safeName := strings.ReplaceAll(a.Filename, `"`, "")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`%s; filename="%s"`, disposition, safeName))
 	w.Header().Set("X-Content-Type-Options", "nosniff")

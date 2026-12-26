@@ -40,7 +40,10 @@ func buildDepsScript(parsed *recipe.Recipe, mode, command string) (string, error
 			quoted[i] = shellQuote(p)
 		}
 		list := strings.Join(quoted, " ")
-		return fmt.Sprintf(`if command -v apk >/dev/null 2>&1; then
+		return fmt.Sprintf(`if command -v fmpm >/dev/null 2>&1; then
+  fmpm sync
+  fmpm install -y --force-online %[1]s
+elif command -v apk >/dev/null 2>&1; then
   apk add --no-cache %[1]s
 elif command -v apt-get >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive
@@ -57,7 +60,7 @@ elif command -v pacman >/dev/null 2>&1; then
 elif command -v zypper >/dev/null 2>&1; then
   zypper --non-interactive install %[1]s
 else
-  echo "forgeci: no supported package manager found (apk, apt-get, dnf, microdnf, yum, pacman, zypper)" >&2
+  echo "forgeci: no supported package manager found (fmpm, apk, apt-get, dnf, microdnf, yum, pacman, zypper)" >&2
   echo "forgeci: install dependencies in [build] prepare or set deps_install = \"command\"" >&2
   exit 1
 fi`, list), nil

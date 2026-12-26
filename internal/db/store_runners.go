@@ -82,9 +82,19 @@ func (s *Store) ListPairTokens() ([]*PairToken, error) {
 }
 
 func (s *Store) MarkPairTokenUsed(id string) error {
-	_, err := s.DB.Exec(`UPDATE pair_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL`,
+	res, err := s.DB.Exec(`UPDATE pair_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL`,
 		now().UTC().Format(timeRFC3339Nano), id)
-	return err
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
 func (s *Store) RevokePairToken(id string) error {
