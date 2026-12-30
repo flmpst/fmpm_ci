@@ -417,6 +417,8 @@ func (r *Runner) executeJob(ctx context.Context, spec *runnerproto.JobSpec) {
 		"SRCDIR":    workspace(srcDir),
 		"BUILDDIR":  workspace(buildDir),
 		"PKGDIR":    workspace(pkgDir),
+		"DESTDIR":   workspace(pkgDir),
+		"RECIPEDIR": "/workspace",
 		"LIBDIR":    target.LibDir,
 		"JOBS":      fmt.Sprintf("%d", effectiveJobs(r.cfg.OCI.CPUs)),
 		"PKGNAME":   parsed.Name(),
@@ -845,14 +847,27 @@ func sourceName(rawURL string) string {
 	return "source.bin"
 }
 
-// singleTopDir returns the only directory directly under root, if it is the
-// sole entry (typical for tarballs with a versioned top directory).
+// singleTopDir returns the only directory directly under root (ignoring
+// co-staged no_extract files such as patches or configs, matching pkgbuilder).
 func singleTopDir(root string) string {
 	entries, err := os.ReadDir(root)
-	if err != nil || len(entries) != 1 || !entries[0].IsDir() {
+	if err != nil {
 		return ""
 	}
-	return filepath.Join(root, entries[0].Name())
+	var dir string
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if dir != "" {
+			return ""
+		}
+		dir = e.Name()
+	}
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(root, dir)
 }
 
 func extractArchive(ctx context.Context, file, dest string) error {

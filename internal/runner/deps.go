@@ -41,7 +41,7 @@ func buildDepsScript(parsed *recipe.Recipe, mode, command string) (string, error
 		}
 		list := strings.Join(quoted, " ")
 		return fmt.Sprintf(`if command -v fmpm >/dev/null 2>&1; then
-  fmpm sync
+  fmpm update
   fmpm install -y --force-online %[1]s
 elif command -v apk >/dev/null 2>&1; then
   apk add --no-cache %[1]s
