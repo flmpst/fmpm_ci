@@ -8,6 +8,7 @@ import {
   MDivider,
   MProgressBar,
   MSwitch,
+  MTextField,
   useToast,
 } from '@m3ui-vue/m3ui-vue'
 import { api, ApiError } from '../api'
@@ -22,6 +23,10 @@ const error = ref('')
 const saving = ref(false)
 const cleaning = ref(false)
 const builtin = ref(true)
+const repoPublishDir = ref('')
+const repoIndexCommand = ref('')
+const repoPublicUrl = ref('')
+const savingRepo = ref(false)
 const lastCleanup = ref<{ deleted: number } | null>(null)
 
 const admin = computed(() => isAdmin(state.user?.role))
@@ -36,6 +41,9 @@ async function load() {
     settings.value = s
     storage.value = st
     builtin.value = s.builtin_login_enabled
+    repoPublishDir.value = s.repo_publish_dir ?? ''
+    repoIndexCommand.value = s.repo_index_command ?? ''
+    repoPublicUrl.value = s.repo_public_url ?? ''
   } catch (err) {
     error.value = err instanceof ApiError ? err.message : String(err)
   } finally {
@@ -58,6 +66,25 @@ async function toggleBuiltin(value: boolean) {
     toast.error(err instanceof ApiError ? err.message : String(err))
   } finally {
     saving.value = false
+  }
+}
+
+async function saveRepoSettings() {
+  savingRepo.value = true
+  try {
+    const resp = await api.put<{ repo_publish_dir: string; repo_index_command: string }>('/api/v1/settings', {
+      repo_publish_dir: repoPublishDir.value.trim(),
+      repo_index_command: repoIndexCommand.value.trim(),
+      repo_public_url: repoPublicUrl.value.trim(),
+    })
+    repoPublishDir.value = resp.repo_publish_dir ?? ''
+    repoIndexCommand.value = resp.repo_index_command ?? ''
+    repoPublicUrl.value = (resp as any).repo_public_url ?? ''
+    toast.success('Repository auto-publish settings saved')
+  } catch (err) {
+    toast.error(err instanceof ApiError ? err.message : String(err))
+  } finally {
+    savingRepo.value = false
   }
 }
 
@@ -186,6 +213,41 @@ async function cleanup() {
           <MAlert v-if="lastCleanup" type="success" class="mt-3" title="Cleanup complete">
             {{ lastCleanup.deleted }} artifact(s) removed.
           </MAlert>
+        </template>
+      </MCard>
+
+      <MCard v-if="admin" variant="outlined" title="Repository auto-publish">
+        <template #default>
+          <p class="muted mb-3 text-sm">
+            When a build succeeds, copy produced <code>.flp</code> artifacts into a local repository directory and
+            optionally run an index command (serialized by a server lock). Leave the directory empty to disable.
+          </p>
+          <div class="stack">
+            <MTextField
+              v-model="repoPublishDir"
+              label="Publish directory (absolute path)"
+              hint="Example: /mnt/lfs/home/alhsk/flmp-repo"
+            />
+            <MTextField
+              v-model="repoPublicUrl"
+              label="Container repository URL (optional)"
+              hint="When set, ForgeCI auto-writes /etc/fmpm/repos.d/forgeci.toml inside build containers (e.g. http://host.containers.internal:8080/repo)."
+            />
+            <MTextField
+              v-model="repoIndexCommand"
+              label="Index command (optional)"
+              hint="Executed via sh -c inside the publish directory after new .flp files are copied."
+            />
+            <MAlert v-if="repoPublishDir" type="info" title="Built-in HTTP repository">
+              Served read-only at <code>/repo/</code> on this ForgeCI server (for example
+              <code>http://host.containers.internal:8080/repo/</code> from Podman containers).
+            </MAlert>
+            <div class="flex justify-end">
+              <MButton variant="filled" icon="save" :loading="savingRepo" @click="saveRepoSettings">
+                Save repository settings
+              </MButton>
+            </div>
+          </div>
         </template>
       </MCard>
 

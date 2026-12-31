@@ -48,6 +48,7 @@ type Server struct {
 	login     *loginLimiter
 	now       func() time.Time
 	setupMu   sync.Mutex
+	repoMu    sync.Mutex
 }
 
 // New builds the API server. webFS may be nil during tests; when set it
@@ -100,6 +101,8 @@ func (s *Server) routes() http.Handler {
 	r.Use(s.logRequests)
 
 	r.Get("/api/v1/health", s.handleHealth)
+	r.Get("/repo/*", s.handleServeRepo)
+	r.Head("/repo/*", s.handleServeRepo)
 	r.Get("/api/v1/setup/status", s.handleSetupStatus)
 	r.Post("/api/v1/setup", s.handleSetup)
 	r.Get("/api/v1/auth/config", s.handleAuthConfig)

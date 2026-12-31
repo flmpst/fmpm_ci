@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -284,7 +285,16 @@ func (s *Server) handleRunnerPoll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("job leased", "job", job.ID, "runner", run.Name)
-	writeJSON(w, http.StatusOK, runnerproto.PollResponse{Job: toWireSpec(spec)})
+	wire := toWireSpec(spec)
+	if repoURL := s.repoPublicURL(); repoURL != "" {
+		if wire.Env == nil {
+			wire.Env = map[string]string{}
+		}
+		if _, exists := wire.Env["FORGECI_REPO_URL"]; !exists {
+			wire.Env["FORGECI_REPO_URL"] = repoURL
+		}
+	}
+	writeJSON(w, http.StatusOK, runnerproto.PollResponse{Job: wire})
 }
 
 // getOwnedJob loads a job and enforces runner ownership.
@@ -519,6 +529,9 @@ func (s *Server) handleRunnerComplete(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.appendRunnerLog(job.ID, runnerproto.LogLine{Level: level, Stage: "complete", Line: text})
 	s.log.Info("job finished", "job", job.ID, "status", req.Status)
+	if req.Status == db.JobSuccess {
+		go s.publishJobArtifacts(context.Background(), job.ID)
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "recorded"})
 }
 
