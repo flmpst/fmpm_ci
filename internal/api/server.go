@@ -120,6 +120,7 @@ func (s *Server) routes() http.Handler {
 			r.Get("/recipes", s.handleListRecipes)
 			r.Post("/recipes", s.handleCreateRecipe)
 			r.Post("/recipes/validate", s.handleValidateRecipe)
+			r.Post("/recipes/sync", s.handleSyncRecipes)
 			r.Get("/recipes/{id}", s.handleGetRecipe)
 			r.Put("/recipes/{id}", s.handleUpdateRecipe)
 			r.Delete("/recipes/{id}", s.handleDeleteRecipe)
