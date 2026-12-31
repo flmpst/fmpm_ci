@@ -61,7 +61,7 @@ REPOEOF
     fi
   done
   if [ -z "$missing" ]; then
-    echo "forgeci: all build dependencies already installed"
+    echo "all build dependencies already installed"
   else
     fmpm update
     fmpm install -y --force-online $missing
