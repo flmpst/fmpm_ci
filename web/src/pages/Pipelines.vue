@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   MAlert,
@@ -34,6 +34,30 @@ interface BatchPipelineResponse {
   names?: string[]
 }
 
+interface DepChainPlan {
+  target: string
+  total: number
+  waves: string[][]
+  skipped_published?: string[]
+  missing_pipelines?: string[]
+  broken_cycles?: string[]
+}
+
+interface DepChainStatus {
+  id: string
+  target: string
+  status: string
+  current_wave: number
+  total_waves: number
+  completed: number
+  total: number
+  active_pkg?: string
+  failed_pkg?: string
+  error?: string
+  started_at: string
+  finished_at?: string
+}
+
 const router = useRouter()
 const toast = useToast()
 const pipelines = ref<Pipeline[]>([])
@@ -59,6 +83,15 @@ const batchAllUnlinked = ref(true)
 const batchDryRun = ref(true)
 const batchFilter = ref('')
 const selectedRecipeIds = ref<string[]>([])
+
+const depChains = ref<DepChainStatus[]>([])
+const depTarget = ref<Pipeline | null>(null)
+const depSkipPublished = ref(true)
+const depPlan = ref<DepChainPlan | null>(null)
+const depLoading = ref(false)
+const depStarting = ref(false)
+const depError = ref('')
+let depTimer: number | undefined
 
 const depsOptions = [
   { label: 'None — image already has tools', value: 'none' },
@@ -111,19 +144,81 @@ const columns = [
 async function load() {
   loading.value = true
   try {
-    const [p, r] = await Promise.all([
+    const [p, r, c] = await Promise.all([
       api.get<{ pipelines: Pipeline[] }>('/api/v1/pipelines'),
       api.get<{ recipes: Recipe[] }>('/api/v1/recipes'),
+      api.get<{ chains: DepChainStatus[] }>('/api/v1/dep-chains').catch(() => ({ chains: [] })),
     ])
     pipelines.value = p.pipelines ?? []
     recipes.value = r.recipes ?? []
+    depChains.value = c.chains ?? []
   } catch (err) {
     error.value = err instanceof ApiError ? err.message : String(err)
   } finally {
     loading.value = false
   }
 }
-onMounted(load)
+async function refreshChains() {
+  try {
+    const resp = await api.get<{ chains: DepChainStatus[] }>('/api/v1/dep-chains')
+    depChains.value = resp.chains ?? []
+  } catch {
+    /* ignore transient poll failures */
+  }
+}
+
+onMounted(() => {
+  load()
+  depTimer = window.setInterval(() => {
+    if (depChains.value.some((c) => c.status === 'running')) {
+      refreshChains()
+    }
+  }, 4000)
+})
+onUnmounted(() => window.clearInterval(depTimer))
+
+async function openRunDeps(p: Pipeline) {
+  depTarget.value = p
+  depPlan.value = null
+  depError.value = ''
+  await previewRunDeps()
+}
+
+async function previewRunDeps() {
+  if (!depTarget.value) return
+  depLoading.value = true
+  depError.value = ''
+  try {
+    const resp = await api.post<{ dry_run: boolean; plan: DepChainPlan }>(
+      `/api/v1/pipelines/${depTarget.value.id}/run-deps`,
+      { skip_published: depSkipPublished.value, dry_run: true },
+    )
+    depPlan.value = resp.plan
+  } catch (err) {
+    depError.value = err instanceof ApiError ? err.message : String(err)
+  } finally {
+    depLoading.value = false
+  }
+}
+
+async function startRunDeps() {
+  if (!depTarget.value) return
+  depStarting.value = true
+  depError.value = ''
+  try {
+    const resp = await api.post<{ chain: DepChainStatus; plan: DepChainPlan }>(
+      `/api/v1/pipelines/${depTarget.value.id}/run-deps`,
+      { skip_published: depSkipPublished.value, dry_run: false },
+    )
+    toast.success(`Started dependency chain for ${resp.plan.target} (${resp.plan.total} package(s), ${resp.plan.waves.length} wave(s))`)
+    depTarget.value = null
+    await refreshChains()
+  } catch (err) {
+    depError.value = err instanceof ApiError ? err.message : String(err)
+  } finally {
+    depStarting.value = false
+  }
+}
 
 function openBatch() {
   batchError.value = ''
@@ -230,6 +325,19 @@ async function remove() {
 
     <MAlert v-if="error" type="error" :title="error" closeable class="mb-4" @close="error = ''" />
 
+    <div v-if="depChains.length" class="stack mb-4">
+      <MAlert
+        v-for="c in depChains.slice(0, 3)"
+        :key="c.id"
+        :type="c.status === 'failed' ? 'error' : c.status === 'success' ? 'success' : 'info'"
+        :title="`Dependency chain: ${c.target} (${c.status})`"
+      >
+        Wave {{ c.current_wave }}/{{ c.total_waves }} · {{ c.completed }}/{{ c.total }} completed
+        <span v-if="c.active_pkg"> · active: <span class="mono">{{ c.active_pkg }}</span></span>
+        <span v-if="c.error"> · {{ c.error }}</span>
+      </MAlert>
+    </div>
+
     <MCard variant="outlined">
       <MTable
         mobile-layout="priority"
@@ -257,6 +365,12 @@ async function remove() {
               variant="tonal"
               :disabled="running === row.id"
               @click.stop="run(row.raw as Pipeline)"
+            />
+            <MIconButton
+              v-if="canWrite(state.user?.role)"
+              icon="account_tree"
+              label="Run with deps"
+              @click.stop="openRunDeps(row.raw as Pipeline)"
             />
             <MIconButton
               icon="edit"
@@ -388,6 +502,54 @@ async function remove() {
           @click="runBatch"
         >
           {{ batchDryRun ? 'Preview' : 'Create pipelines' }}
+        </MButton>
+      </template>
+    </MDialog>
+
+    <MDialog :model-value="Boolean(depTarget)" title="Run with dependencies (DAG)" @update:model-value="depTarget = null">
+      <div class="stack">
+        <MAlert v-if="depError" type="error" :title="depError" closeable @close="depError = ''" />
+        <p class="text-sm">
+          Target: <strong class="mono">{{ depTarget?.name }}</strong>. ForgeCI resolves <code>[depends].build</code>
+          recursively, builds wave by wave, waits for each wave to publish to <code>/repo/</code>, and stops on failure.
+        </p>
+        <MSwitch
+          v-model="depSkipPublished"
+          label="Skip already published (.flp)"
+          description="Packages already present in the configured repository publish directory are skipped."
+          @update:model-value="previewRunDeps"
+        />
+        <div v-if="depLoading" class="muted text-sm">Calculating dependency waves…</div>
+        <div v-else-if="depPlan" class="stack text-sm">
+          <MAlert
+            :type="depPlan.missing_pipelines?.length ? 'warning' : 'success'"
+            :title="`${depPlan.total} package(s) across ${depPlan.waves.length} wave(s)`"
+          >
+            Skipped published: {{ depPlan.skipped_published?.length ?? 0 }} · Missing pipelines:
+            {{ depPlan.missing_pipelines?.length ?? 0 }} · Broken cycles: {{ depPlan.broken_cycles?.length ?? 0 }}
+          </MAlert>
+          <div class="max-h-56 overflow-y-auto rounded border border-outline-variant p-2 text-xs">
+            <div v-for="(wave, idx) in depPlan.waves" :key="idx" class="py-1">
+              <strong>Wave {{ idx + 1 }}</strong> ({{ wave.length }}):
+              <span class="mono">{{ wave.join(', ') }}</span>
+            </div>
+          </div>
+          <div v-if="depPlan.missing_pipelines?.length" class="text-xs text-warning">
+            Missing pipelines (will be assumed preinstalled in image):
+            <span class="mono">{{ depPlan.missing_pipelines.join(', ') }}</span>
+          </div>
+        </div>
+      </div>
+      <template #actions>
+        <MButton variant="text" @click="depTarget = null">Cancel</MButton>
+        <MButton
+          variant="filled"
+          icon="account_tree"
+          :loading="depStarting"
+          :disabled="depLoading || !depPlan || depPlan.total === 0"
+          @click="startRunDeps"
+        >
+          Start chain
         </MButton>
       </template>
     </MDialog>
