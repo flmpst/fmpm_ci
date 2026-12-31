@@ -25,6 +25,7 @@ const cleaning = ref(false)
 const builtin = ref(true)
 const repoPublishDir = ref('')
 const repoIndexCommand = ref('')
+const repoPublicUrl = ref('')
 const savingRepo = ref(false)
 const lastCleanup = ref<{ deleted: number } | null>(null)
 
@@ -42,6 +43,7 @@ async function load() {
     builtin.value = s.builtin_login_enabled
     repoPublishDir.value = s.repo_publish_dir ?? ''
     repoIndexCommand.value = s.repo_index_command ?? ''
+    repoPublicUrl.value = s.repo_public_url ?? ''
   } catch (err) {
     error.value = err instanceof ApiError ? err.message : String(err)
   } finally {
@@ -73,9 +75,11 @@ async function saveRepoSettings() {
     const resp = await api.put<{ repo_publish_dir: string; repo_index_command: string }>('/api/v1/settings', {
       repo_publish_dir: repoPublishDir.value.trim(),
       repo_index_command: repoIndexCommand.value.trim(),
+      repo_public_url: repoPublicUrl.value.trim(),
     })
     repoPublishDir.value = resp.repo_publish_dir ?? ''
     repoIndexCommand.value = resp.repo_index_command ?? ''
+    repoPublicUrl.value = (resp as any).repo_public_url ?? ''
     toast.success('Repository auto-publish settings saved')
   } catch (err) {
     toast.error(err instanceof ApiError ? err.message : String(err))
@@ -223,6 +227,11 @@ async function cleanup() {
               v-model="repoPublishDir"
               label="Publish directory (absolute path)"
               hint="Example: /mnt/lfs/home/alhsk/flmp-repo"
+            />
+            <MTextField
+              v-model="repoPublicUrl"
+              label="Container repository URL (optional)"
+              hint="When set, ForgeCI auto-writes /etc/fmpm/repos.d/forgeci.toml inside build containers (e.g. http://host.containers.internal:8080/repo)."
             />
             <MTextField
               v-model="repoIndexCommand"

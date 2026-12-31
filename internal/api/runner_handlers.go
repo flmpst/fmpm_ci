@@ -285,7 +285,16 @@ func (s *Server) handleRunnerPoll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("job leased", "job", job.ID, "runner", run.Name)
-	writeJSON(w, http.StatusOK, runnerproto.PollResponse{Job: toWireSpec(spec)})
+	wire := toWireSpec(spec)
+	if repoURL := s.repoPublicURL(); repoURL != "" {
+		if wire.Env == nil {
+			wire.Env = map[string]string{}
+		}
+		if _, exists := wire.Env["FORGECI_REPO_URL"]; !exists {
+			wire.Env["FORGECI_REPO_URL"] = repoURL
+		}
+	}
+	writeJSON(w, http.StatusOK, runnerproto.PollResponse{Job: wire})
 }
 
 // getOwnedJob loads a job and enforces runner ownership.

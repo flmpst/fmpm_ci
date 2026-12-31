@@ -20,6 +20,7 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		"heartbeat_seconds":     s.cfg.Scheduler.HeartbeatSeconds,
 		"repo_publish_dir":      s.repoPublishDir(),
 		"repo_index_command":    s.repoIndexCommand(),
+		"repo_public_url":       s.repoPublicURL(),
 	})
 }
 
@@ -27,6 +28,7 @@ type settingsRequest struct {
 	BuiltinLoginEnabled *bool   `json:"builtin_login_enabled"`
 	RepoPublishDir      *string `json:"repo_publish_dir"`
 	RepoIndexCommand    *string `json:"repo_index_command"`
+	RepoPublicURL       *string `json:"repo_public_url"`
 }
 
 func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
@@ -82,11 +84,27 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.RepoPublicURL != nil {
+		val := strings.TrimSpace(*req.RepoPublicURL)
+		if val != "" && !strings.HasPrefix(val, "http://") && !strings.HasPrefix(val, "https://") {
+			writeError(w, http.StatusUnprocessableEntity, "repo_public_url must start with http:// or https://")
+			return
+		}
+		if strings.ContainsAny(val, "\r\n\t\"\\|&;") {
+			writeError(w, http.StatusUnprocessableEntity, "repo_public_url contains invalid characters")
+			return
+		}
+		if err := s.store.SetSetting(settingRepoPublicURL, val); err != nil {
+			writeError(w, http.StatusInternalServerError, "save setting: %v", err)
+			return
+		}
+	}
 	s.log.Info("settings updated", "by", u.Username)
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"builtin_login_enabled": s.builtinEnabled(),
 		"repo_publish_dir":      s.repoPublishDir(),
 		"repo_index_command":    s.repoIndexCommand(),
+		"repo_public_url":       s.repoPublicURL(),
 	})
 }
 

@@ -41,6 +41,18 @@ func buildDepsScript(parsed *recipe.Recipe, mode, command string) (string, error
 		}
 		list := strings.Join(quoted, " ")
 		return fmt.Sprintf(`if command -v fmpm >/dev/null 2>&1; then
+  if [ -n "${FORGECI_REPO_URL:-}" ]; then
+    mkdir -p /etc/fmpm/repos.d
+    cat > /etc/fmpm/repos.d/forgeci.toml <<'REPOEOF'
+name = "forgeci"
+channel = "main"
+priority = 50
+enabled = true
+arches = ["x86_64", "i386"]
+mirrors = ["__FORGECI_REPO_URL__"]
+REPOEOF
+    sed -i "s|__FORGECI_REPO_URL__|${FORGECI_REPO_URL}|g" /etc/fmpm/repos.d/forgeci.toml
+  fi
   fmpm update
   fmpm install -y --force-online %[1]s
 elif command -v apk >/dev/null 2>&1; then

@@ -17,10 +17,19 @@ import (
 const (
 	settingRepoPublishDir   = "repo_publish_dir"
 	settingRepoIndexCommand = "repo_index_command"
+	settingRepoPublicURL    = "repo_public_url"
 )
 
 func (s *Server) repoPublishDir() string {
 	v, err := s.store.GetSetting(settingRepoPublishDir)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(v)
+}
+
+func (s *Server) repoPublicURL() string {
+	v, err := s.store.GetSetting(settingRepoPublicURL)
 	if err != nil {
 		return ""
 	}

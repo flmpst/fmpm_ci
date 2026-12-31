@@ -142,6 +142,7 @@ export interface SettingsData {
   heartbeat_seconds: number
   repo_publish_dir?: string
   repo_index_command?: string
+  repo_public_url?: string
 }
 
 export interface StorageData {
