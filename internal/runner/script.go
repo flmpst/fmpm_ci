@@ -14,6 +14,7 @@ const stageMarkerPrefix = "FORGECI-STAGE:"
 type buildStep struct {
 	Name    string
 	Command string
+	Workdir string
 }
 
 // buildScript concatenates steps into a single shell script. Each step is
@@ -31,8 +32,12 @@ func buildScript(steps []buildStep, workdir string) string {
 	b.WriteString("set -eu\n")
 	for i, s := range steps {
 		fmt.Fprintf(&b, "printf '\\036%s%s\\036\\n'\n", stageMarkerPrefix, s.Name)
-		if i > 0 && workdir != "" {
-			fmt.Fprintf(&b, "cd -- %s\n", shellQuote(workdir))
+		stepDir := s.Workdir
+		if stepDir == "" {
+			stepDir = workdir
+		}
+		if stepDir != "" && (i > 0 || s.Workdir != "") {
+			fmt.Fprintf(&b, "cd -- %s\n", shellQuote(stepDir))
 		}
 		b.WriteString(s.Command)
 		b.WriteString("\n")
