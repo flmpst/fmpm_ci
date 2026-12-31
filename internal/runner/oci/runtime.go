@@ -59,6 +59,12 @@ func New(name string) (Runtime, error) {
 		return &Podman{}, nil
 	case "docker":
 		return &Docker{}, nil
+	case "bwrap":
+		return &Bwrap{}, nil
+	case "nspawn":
+		return &Nspawn{}, nil
+	case "host", "local":
+		return &Host{}, nil
 	default:
 		return nil, fmt.Errorf("unsupported OCI runtime %q", name)
 	}
