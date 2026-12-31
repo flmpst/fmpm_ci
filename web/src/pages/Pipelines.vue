@@ -8,14 +8,34 @@ import {
   MDialog,
   MEmptyState,
   MIconButton,
+  MSelect,
+  MSwitch,
   MTable,
+  MTextField,
+  useToast,
 } from '@m3ui-vue/m3ui-vue'
 import { api, ApiError } from '../api'
 import type { Pipeline, Recipe } from '../types'
 import { fmtRelative } from '../format'
 import { canWrite, state } from '../store'
 
+interface BatchPipelineFailure {
+  recipe_id: string
+  name: string
+  error: string
+}
+
+interface BatchPipelineResponse {
+  dry_run: boolean
+  total: number
+  created: number
+  skipped: number
+  failed?: BatchPipelineFailure[]
+  names?: string[]
+}
+
 const router = useRouter()
+const toast = useToast()
 const pipelines = ref<Pipeline[]>([])
 const recipes = ref<Recipe[]>([])
 const loading = ref(true)
@@ -24,10 +44,46 @@ const running = ref<string | null>(null)
 const toDelete = ref<Pipeline | null>(null)
 const deleting = ref(false)
 
+const showBatch = ref(false)
+const batching = ref(false)
+const batchError = ref('')
+const batchResult = ref<BatchPipelineResponse | null>(null)
+const batchNameTemplate = ref('{{name}}')
+const batchImage = ref('localhost/flmplinux-base:0.1-20261231')
+const batchLabels = ref('linux, x86_64, flmplinux')
+const batchArtifacts = ref('out/*.flp')
+const batchDepsInstall = ref<'none' | 'auto' | 'command'>('none')
+const batchDepsCommand = ref('')
+const batchNetwork = ref(false)
+const batchAllUnlinked = ref(true)
+const batchDryRun = ref(true)
+const batchFilter = ref('')
+const selectedRecipeIds = ref<string[]>([])
+
+const depsOptions = [
+  { label: 'None — image already has tools', value: 'none' },
+  { label: 'Auto — install [depends].build', value: 'auto' },
+  { label: 'Command — custom install script', value: 'command' },
+]
+
 const recipeName = computed(() => {
   const map: Record<string, string> = {}
   for (const r of recipes.value) map[r.id] = `${r.name} ${r.version}`
   return map
+})
+
+const linkedRecipeIds = computed(() => new Set(pipelines.value.map((p) => p.recipe_id)))
+
+const unlinkedCount = computed(() =>
+  recipes.value.filter((r) => !linkedRecipeIds.value.has(r.id)).length,
+)
+
+const filteredRecipes = computed(() => {
+  const q = batchFilter.value.trim().toLowerCase()
+  if (!q) return recipes.value
+  return recipes.value.filter(
+    (r) => r.name.toLowerCase().includes(q) || r.version.toLowerCase().includes(q) || r.arch.toLowerCase().includes(q),
+  )
 })
 
 const rows = computed<Record<string, unknown>[]>(() =>
@@ -69,6 +125,69 @@ async function load() {
 }
 onMounted(load)
 
+function openBatch() {
+  batchError.value = ''
+  batchResult.value = null
+  batchFilter.value = ''
+  showBatch.value = true
+}
+
+function toggleRecipeSelection(rid: string) {
+  const idx = selectedRecipeIds.value.indexOf(rid)
+  if (idx >= 0) selectedRecipeIds.value.splice(idx, 1)
+  else selectedRecipeIds.value.push(rid)
+}
+
+function selectUnlinked() {
+  selectedRecipeIds.value = recipes.value.filter((r) => !linkedRecipeIds.value.has(r.id)).map((r) => r.id)
+}
+
+function selectFiltered() {
+  const set = new Set(selectedRecipeIds.value)
+  for (const r of filteredRecipes.value) set.add(r.id)
+  selectedRecipeIds.value = [...set]
+}
+
+function clearSelection() {
+  selectedRecipeIds.value = []
+}
+
+async function runBatch() {
+  batching.value = true
+  batchError.value = ''
+  batchResult.value = null
+  try {
+    const resp = await api.post<BatchPipelineResponse>('/api/v1/pipelines/batch', {
+      recipe_ids: batchAllUnlinked.value ? [] : selectedRecipeIds.value,
+      all_unlinked: batchAllUnlinked.value,
+      name_template: batchNameTemplate.value.trim() || '{{name}}',
+      oci_image: batchImage.value.trim(),
+      runner_labels: batchLabels.value
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+      artifacts: batchArtifacts.value
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean),
+      deps_install: batchDepsInstall.value,
+      deps_command: batchDepsInstall.value === 'command' ? batchDepsCommand.value : '',
+      network: batchNetwork.value,
+      on_conflict: 'skip',
+      dry_run: batchDryRun.value,
+    })
+    batchResult.value = resp
+    if (!resp.dry_run) {
+      toast.success(`Created ${resp.created} pipeline(s), skipped ${resp.skipped}`)
+      await load()
+    }
+  } catch (err) {
+    batchError.value = err instanceof ApiError ? err.message : String(err)
+  } finally {
+    batching.value = false
+  }
+}
+
 async function run(p: Pipeline) {
   running.value = p.id
   try {
@@ -103,7 +222,10 @@ async function remove() {
         <h1 class="page-title">Pipelines</h1>
         <p class="muted mt-1 text-sm">A pipeline pins a recipe version and selects where and how it builds.</p>
       </div>
-      <MButton v-if="canWrite(state.user?.role)" variant="filled" icon="add" to="/pipelines/new">New pipeline</MButton>
+      <div v-if="canWrite(state.user?.role)" class="row">
+        <MButton variant="outlined" icon="library_add" @click="openBatch">Batch create</MButton>
+        <MButton variant="filled" icon="add" to="/pipelines/new">New pipeline</MButton>
+      </div>
     </div>
 
     <MAlert v-if="error" type="error" :title="error" closeable class="mb-4" @close="error = ''" />
@@ -153,13 +275,122 @@ async function remove() {
         v-else-if="!loading"
         icon="route"
         title="No pipelines"
-        description="Create a recipe, then a pipeline to build it on your runners."
+        description="Create a recipe, then create pipelines individually or from a batch template."
       >
         <template #actions>
-          <MButton variant="tonal" icon="add" to="/pipelines/new">Create a pipeline</MButton>
+          <div class="row">
+            <MButton v-if="canWrite(state.user?.role)" variant="outlined" icon="library_add" @click="openBatch">
+              Batch create
+            </MButton>
+            <MButton variant="tonal" icon="add" to="/pipelines/new">Create a pipeline</MButton>
+          </div>
         </template>
       </MEmptyState>
     </MCard>
+
+    <MDialog :model-value="showBatch" title="Batch create pipelines" @update:model-value="showBatch = false">
+      <div class="stack">
+        <MAlert v-if="batchError" type="error" :title="batchError" closeable @close="batchError = ''" />
+        <div class="grid gap-3 sm:grid-cols-2">
+          <MTextField
+            v-model="batchNameTemplate"
+            label="Name template"
+            hint="Supports {{name}}, {{version}}, {{arch}}"
+          />
+          <MTextField v-model="batchImage" label="OCI image" required />
+        </div>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <MTextField v-model="batchLabels" label="Runner labels" hint="Comma separated" />
+          <MTextField v-model="batchArtifacts" label="Artifacts" hint="One glob per line" multiline :rows="2" />
+        </div>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <MSelect v-model="batchDepsInstall" label="Build dependencies" :options="depsOptions" />
+          <MSwitch
+            v-model="batchNetwork"
+            label="Allow network access"
+            description="Required when deps_install is auto."
+          />
+        </div>
+        <MTextField
+          v-if="batchDepsInstall === 'command'"
+          v-model="batchDepsCommand"
+          label="Dependency install command"
+          multiline
+          :rows="2"
+        />
+
+        <MSwitch
+          v-model="batchAllUnlinked"
+          :label="`All unlinked recipes (${unlinkedCount})`"
+          description="Create a pipeline for every recipe that does not yet have one. Existing pipeline names are skipped."
+        />
+
+        <div v-if="!batchAllUnlinked" class="stack">
+          <div class="flex flex-wrap items-center gap-2">
+            <MTextField v-model="batchFilter" label="Filter recipes" class="min-w-44 flex-1" />
+            <MButton variant="text" @click="selectUnlinked">Select unlinked</MButton>
+            <MButton variant="text" @click="selectFiltered">Select filtered</MButton>
+            <MButton variant="text" @click="clearSelection">Clear</MButton>
+          </div>
+          <div class="max-h-48 overflow-y-auto rounded border border-outline-variant p-2">
+            <label
+              v-for="r in filteredRecipes"
+              :key="r.id"
+              class="flex cursor-pointer items-center justify-between gap-2 rounded px-2 py-1 text-sm hover:bg-surface-container"
+            >
+              <span class="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  :checked="selectedRecipeIds.includes(r.id)"
+                  @change="toggleRecipeSelection(r.id)"
+                />
+                <span class="mono">{{ r.name }}</span>
+                <span class="muted text-xs">{{ r.version }} ({{ r.arch }})</span>
+              </span>
+              <span v-if="linkedRecipeIds.has(r.id)" class="muted text-xs">linked</span>
+            </label>
+          </div>
+          <div class="muted text-xs">Selected: {{ selectedRecipeIds.length }} recipe(s)</div>
+        </div>
+
+        <MSwitch
+          v-model="batchDryRun"
+          label="Dry run (preview only)"
+          description="Validate template and show counts without creating pipelines."
+        />
+
+        <div v-if="batchResult" class="stack text-sm">
+          <MAlert
+            :type="batchResult.failed?.length ? 'warning' : 'success'"
+            :title="batchResult.dry_run ? 'Dry run complete' : 'Batch create complete'"
+          >
+            Total {{ batchResult.total }} · created {{ batchResult.created }} · skipped {{ batchResult.skipped }} ·
+            failed {{ batchResult.failed?.length ?? 0 }}
+          </MAlert>
+          <div v-if="batchResult.names?.length" class="muted text-xs">
+            Preview: <span class="mono">{{ batchResult.names.slice(0, 12).join(', ') }}</span>
+            <span v-if="batchResult.created > 12"> … (+{{ batchResult.created - 12 }} more)</span>
+          </div>
+          <ul v-if="batchResult.failed?.length" class="max-h-36 overflow-y-auto rounded border border-outline-variant p-2 text-xs">
+            <li v-for="f in batchResult.failed" :key="f.recipe_id" class="py-0.5">
+              <strong class="mono">{{ f.name || f.recipe_id }}</strong>: {{ f.error }}
+            </li>
+          </ul>
+        </div>
+      </div>
+      <template #actions>
+        <MButton variant="text" @click="showBatch = false">Close</MButton>
+        <MButton
+          variant="filled"
+          icon="library_add"
+          :loading="batching"
+          :disabled="!batchAllUnlinked && !selectedRecipeIds.length"
+          @click="runBatch"
+        >
+          {{ batchDryRun ? 'Preview' : 'Create pipelines' }}
+        </MButton>
+      </template>
+    </MDialog>
 
     <MDialog :model-value="Boolean(toDelete)" title="Delete pipeline?" @update:model-value="toDelete = null">
       <p class="text-sm">

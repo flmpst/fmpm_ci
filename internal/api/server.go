@@ -133,6 +133,7 @@ func (s *Server) routes() http.Handler {
 
 			r.Get("/pipelines", s.handleListPipelines)
 			r.Post("/pipelines", s.handleCreatePipeline)
+			r.Post("/pipelines/batch", s.handleBatchCreatePipelines)
 			r.Get("/pipelines/{id}", s.handleGetPipeline)
 			r.Put("/pipelines/{id}", s.handleUpdatePipeline)
 			r.Delete("/pipelines/{id}", s.handleDeletePipeline)
