@@ -49,6 +49,7 @@ type PackageSpec struct {
 	Homepage    string   `toml:"homepage"`
 	Licenses    []string `toml:"licenses"`
 	Tags        []string `toml:"tags"`
+	Provides    []string `toml:"provides"`
 	Builder     string   `toml:"builder"`
 	Essential   bool     `toml:"essential"`
 	MultiArch   string   `toml:"multi_arch"`

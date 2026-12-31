@@ -119,8 +119,10 @@ func (r *Recipe) normalizeAndValidate() error {
 			add(field+".url", "must not contain control characters")
 		}
 		isHTTP := strings.HasPrefix(src.URL, "http://") || strings.HasPrefix(src.URL, "https://")
-		if strings.TrimSpace(src.URL) != "" && !isHTTP {
-			add(field+".url", "must use http:// or https:// scheme")
+		isGit := strings.HasPrefix(src.URL, "git+https://") || strings.HasPrefix(src.URL, "git+http://") || strings.HasPrefix(src.URL, "git://")
+		isLocal := strings.TrimSpace(src.URL) != "" && !strings.Contains(src.URL, "://") && validateRelativePath(src.URL) == nil
+		if strings.TrimSpace(src.URL) != "" && !isHTTP && !isGit && !isLocal {
+			add(field+".url", "must use http://, https://, git+https://, git+http://, git:// scheme, or a relative local file path")
 		}
 		if isHTTP && !src.SkipVerify && strings.TrimSpace(src.SHA256) == "" {
 			add(field+".sha256", "is required for HTTP/HTTPS sources (or set skip_verify = true)")
