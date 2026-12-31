@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -206,6 +207,20 @@ func (s *Server) handleServeRepo(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(seg, ".") && seg != "" {
 			writeError(w, http.StatusNotFound, "not found")
 			return
+		}
+	}
+	// If the exact path does not exist, support flat single-repo directories
+	// (e.g. fmpm requesting /repo/<channel>/<name>/<arch>/<file> when
+	// Release.json lives directly in repoDir).
+	target := filepath.Join(repoDir, filepath.FromSlash(rel))
+	if _, err := os.Stat(target); os.IsNotExist(err) {
+		if segs := strings.Split(rel, "/"); len(segs) >= 4 {
+			flatRel := strings.Join(segs[3:], "/")
+			flatTarget := filepath.Join(repoDir, filepath.FromSlash(flatRel))
+			if info, ferr := os.Stat(flatTarget); ferr == nil && !info.IsDir() {
+				http.ServeFile(w, r, flatTarget)
+				return
+			}
 		}
 	}
 	http.StripPrefix("/repo/", http.FileServer(http.Dir(repoDir))).ServeHTTP(w, r)
