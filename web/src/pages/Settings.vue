@@ -229,6 +229,10 @@ async function cleanup() {
               label="Index command (optional)"
               hint="Executed via sh -c inside the publish directory after new .flp files are copied."
             />
+            <MAlert v-if="repoPublishDir" type="info" title="Built-in HTTP repository">
+              Served read-only at <code>/repo/</code> on this ForgeCI server (for example
+              <code>http://host.containers.internal:8080/repo/</code> from Podman containers).
+            </MAlert>
             <div class="flex justify-end">
               <MButton variant="filled" icon="save" :loading="savingRepo" @click="saveRepoSettings">
                 Save repository settings

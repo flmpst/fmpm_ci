@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -156,4 +157,31 @@ func (s *Server) publishJobArtifacts(ctx context.Context, jobID string) {
 		Stage: "publish",
 		Line:  fmt.Sprintf("repo index updated (%d package(s))", published),
 	})
+}
+
+// handleServeRepo serves the configured local repository directory read-only
+// under /repo/ so fmpm clients (inside containers or VMs) can consume CI-built
+// .flp packages and repository metadata without a separate HTTP server.
+func (s *Server) handleServeRepo(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	repoDir := s.repoPublishDir()
+	if repoDir == "" {
+		writeError(w, http.StatusNotFound, "repository serving is not configured")
+		return
+	}
+	rel := strings.TrimPrefix(r.URL.Path, "/repo/")
+	if strings.Contains(rel, "..") {
+		writeError(w, http.StatusBadRequest, "invalid path")
+		return
+	}
+	for _, seg := range strings.Split(rel, "/") {
+		if strings.HasPrefix(seg, ".") && seg != "" {
+			writeError(w, http.StatusNotFound, "not found")
+			return
+		}
+	}
+	http.StripPrefix("/repo/", http.FileServer(http.Dir(repoDir))).ServeHTTP(w, r)
 }
