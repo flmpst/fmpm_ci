@@ -6,6 +6,7 @@ import {
   MButton,
   MCard,
   MChip,
+  MDialog,
   MDivider,
   MEmptyState,
   MIcon,
@@ -19,8 +20,7 @@ import LogView from '../components/LogView.vue'
 import { api, ApiError, openLogStream } from '../api'
 import type { Artifact, Job, JobLog } from '../types'
 import { fmtBytes, fmtDuration, fmtRelative, fmtTime, shortId } from '../format'
-import { canWrite } from '../store'
-import { state } from '../store'
+import { canWrite, state } from '../store'
 
 const route = useRoute()
 const router = useRouter()
@@ -36,6 +36,8 @@ const lines = ref<JobLog[]>([])
 const loading = ref(true)
 const error = ref('')
 const cancelling = ref(false)
+const confirmDelete = ref(false)
+const deleting = ref(false)
 const tab = ref('logs')
 const live = ref(false)
 const streamDone = ref(false)
@@ -144,6 +146,20 @@ async function rerun() {
   }
 }
 
+async function remove() {
+  deleting.value = true
+  try {
+    await api.del(`/api/v1/jobs/${id.value}`)
+    confirmDelete.value = false
+    toast.success('Build deleted')
+    router.push('/jobs')
+  } catch (err) {
+    toast.error(err instanceof ApiError ? err.message : String(err))
+  } finally {
+    deleting.value = false
+  }
+}
+
 const artifactRows = computed<Record<string, unknown>[]>(() =>
   artifacts.value.map((a) => ({ ...a })),
 )
@@ -201,6 +217,15 @@ const envEntries = computed(() => Object.entries(job.value?.env ?? {}))
           @click="cancel"
         >
           Cancel
+        </MButton>
+        <MButton
+          v-if="terminal && canWrite(state.user?.role)"
+          variant="outlined"
+          color="error"
+          icon="delete"
+          @click="confirmDelete = true"
+        >
+          Delete
         </MButton>
       </div>
     </div>
@@ -384,5 +409,16 @@ const envEntries = computed(() => Object.entries(job.value?.env ?? {}))
         </MCard>
       </div>
     </div>
+
+    <MDialog :model-value="confirmDelete" title="Delete build?" @update:model-value="confirmDelete = false">
+      <p class="text-sm">
+        Delete build <strong class="mono">{{ shortId(id, 12) }}</strong> along with its logs and artifacts? This cannot
+        be undone.
+      </p>
+      <template #actions>
+        <MButton variant="text" @click="confirmDelete = false">Cancel</MButton>
+        <MButton variant="filled" color="error" :loading="deleting" @click="remove">Delete</MButton>
+      </template>
+    </MDialog>
   </div>
 </template>
