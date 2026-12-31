@@ -48,7 +48,8 @@ type Server struct {
 	login     *loginLimiter
 	now       func() time.Time
 	setupMu   sync.Mutex
-	repoMu    sync.Mutex
+	repoMu        sync.Mutex
+	publishedJobs sync.Map
 }
 
 // New builds the API server. webFS may be nil during tests; when set it
@@ -141,6 +142,8 @@ func (s *Server) routes() http.Handler {
 			r.Put("/pipelines/{id}", s.handleUpdatePipeline)
 			r.Delete("/pipelines/{id}", s.handleDeletePipeline)
 			r.Post("/pipelines/{id}/run", s.handleRunPipeline)
+			r.Post("/pipelines/{id}/run-deps", s.handleRunPipelineWithDeps)
+			r.Get("/dep-chains", s.handleListDepChains)
 
 			r.Get("/jobs", s.handleListJobs)
 			r.Get("/jobs/{id}", s.handleGetJob)

@@ -47,7 +47,23 @@ func (s *Server) repoIndexCommand() string {
 // publishJobArtifacts copies any .flp artifacts produced by a successful job
 // into the configured local repository directory (atomically via temp file +
 // rename) and optionally runs repo_index_command inside that directory.
+func (s *Server) waitForJobPublish(ctx context.Context, jobID string) {
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if _, ok := s.publishedJobs.Load(jobID); ok {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 func (s *Server) publishJobArtifacts(ctx context.Context, jobID string) {
+	defer s.publishedJobs.Store(jobID, true)
 	repoDir := s.repoPublishDir()
 	if repoDir == "" {
 		return
