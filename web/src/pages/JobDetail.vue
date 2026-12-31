@@ -43,8 +43,26 @@ const live = ref(false)
 const streamDone = ref(false)
 const rerunning = ref(false)
 
+const MAX_LOG_LINES = 5000
+const totalLines = ref(0)
+const seenSeq = new Set<number>()
+let pendingLines: JobLog[] = []
+let flushTimer: number | undefined
 let closeStream: (() => void) | null = null
 let statusTimer: number | undefined
+
+function flushLines() {
+  flushTimer = undefined
+  if (!pendingLines.length) return
+  const batch = pendingLines
+  pendingLines = []
+  const next = lines.value.concat(batch)
+  if (next.length > MAX_LOG_LINES) {
+    lines.value = next.slice(-MAX_LOG_LINES)
+  } else {
+    lines.value = next
+  }
+}
 
 const terminal = computed(() => {
   const s = job.value?.status
@@ -87,10 +105,19 @@ function startStream() {
   const lastSeq = lines.value.length ? lines.value[lines.value.length - 1].seq : 0
   closeStream = openLogStream(id.value, lastSeq, {
     onLine(line) {
-      if (lines.value.some((l) => l.seq === line.seq)) return
-      lines.value.push(line)
+      if (line.seq && seenSeq.has(line.seq)) return
+      if (line.seq) seenSeq.add(line.seq)
+      totalLines.value++
+      pendingLines.push(line)
+      if (flushTimer === undefined) {
+        flushTimer = window.setTimeout(flushLines, 50)
+      }
     },
     onEnd() {
+      if (flushTimer !== undefined) {
+        window.clearTimeout(flushTimer)
+        flushLines()
+      }
       live.value = false
       streamDone.value = true
       loadJob()
@@ -112,6 +139,7 @@ onMounted(async () => {
 onUnmounted(() => {
   closeStream?.()
   window.clearInterval(statusTimer)
+  if (flushTimer !== undefined) window.clearTimeout(flushTimer)
 })
 
 watch(terminal, (done) => {
@@ -261,7 +289,7 @@ const envEntries = computed(() => Object.entries(job.value?.env ?? {}))
                   />
                   {{ live ? 'Live' : terminal ? 'Finished' : 'Reconnecting…' }}
                 </span>
-                <span class="muted">{{ lines.length }} lines</span>
+                <span class="muted">{{ totalLines || lines.length }} lines<span v-if="totalLines > lines.length"> (keeping last {{ lines.length }})</span></span>
               </div>
               <div class="row">
                 <MButton

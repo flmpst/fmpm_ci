@@ -526,7 +526,7 @@ async function remove() {
             :title="`${depPlan.total} package(s) across ${depPlan.waves.length} wave(s)`"
           >
             Skipped published: {{ depPlan.skipped_published?.length ?? 0 }} · Missing pipelines:
-            {{ depPlan.missing_pipelines?.length ?? 0 }} · Broken cycles: {{ depPlan.broken_cycles?.length ?? 0 }}
+            {{ depPlan.missing_pipelines?.length ?? 0 }} · Cycles broken: {{ depPlan.broken_cycles?.length ?? 0 }}
           </MAlert>
           <div class="max-h-56 overflow-y-auto rounded border border-outline-variant p-2 text-xs">
             <div v-for="(wave, idx) in depPlan.waves" :key="idx" class="py-1">
