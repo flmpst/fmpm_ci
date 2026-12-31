@@ -725,6 +725,8 @@ func (r *Runner) download(ctx context.Context, rawURL, dest, wantSHA string, ski
 	if err != nil {
 		return "", err
 	}
+	req.Header.Set("User-Agent", "curl/8.12.1")
+	req.Header.Set("Accept", "*/*")
 	resp, err := r.downloadClient().Do(req)
 	if err != nil {
 		return "", err
