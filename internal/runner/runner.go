@@ -469,6 +469,20 @@ func (r *Runner) executeJob(ctx context.Context, spec *runnerproto.JobSpec) {
 		steps = append(steps, buildStep{Name: st.Name, Command: st.Command})
 		logBuf.Add(st.Name, "info", st.Command)
 	}
+	if wantsFLPArtifact(spec.Artifacts) {
+		if err := os.WriteFile(filepath.Join(jobDir, "recipe.toml"), []byte(spec.Recipe), 0o644); err != nil {
+			fail(fmt.Errorf("write recipe.toml for pack stage: %w", err))
+			return
+		}
+		packCmd := fmt.Sprintf(`mkdir -p "$WORKSPACE/out"
+if ! command -v pkgbuilder >/dev/null 2>&1; then
+  echo "forgeci: .flp artifact requested but pkgbuilder is not installed in the build image" >&2
+  exit 1
+fi
+pkgbuilder pack --allow-root --pkgdir "$PKGDIR" --arch %s -o "$WORKSPACE/out" "$WORKSPACE/recipe.toml"`, shellQuote(target.Arch))
+		steps = append(steps, buildStep{Name: "pack", Command: packCmd})
+		logBuf.Add("pack", "info", packCmd)
+	}
 
 	mounts := []oci.Mount{{Source: jobDir, Target: "/workspace"}}
 	if cacheDir != "" {
@@ -981,4 +995,13 @@ func containerName(jobID, stage string) string {
 		return '-'
 	}, strings.ToLower(stage))
 	return fmt.Sprintf("forgeci-%s-%s", jobID, stage)
+}
+
+func wantsFLPArtifact(patterns []string) bool {
+	for _, p := range patterns {
+		if strings.Contains(strings.ToLower(p), ".flp") {
+			return true
+		}
+	}
+	return false
 }
