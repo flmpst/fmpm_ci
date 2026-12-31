@@ -140,7 +140,7 @@ func (s *Server) handleBatchCreatePipelines(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusInternalServerError, "list recipes: %v", err)
 		return
 	}
-	recipeByID := make(map[string]db.Recipe, len(allRecipes))
+	recipeByID := make(map[string]*db.Recipe, len(allRecipes))
 	for _, rec := range allRecipes {
 		recipeByID[rec.ID] = rec
 	}
@@ -157,7 +157,7 @@ func (s *Server) handleBatchCreatePipelines(w http.ResponseWriter, r *http.Reque
 		linkedRecipes[p.RecipeID] = true
 	}
 
-	var targets []db.Recipe
+	var targets []*db.Recipe
 	var resp batchPipelineResponse
 	resp.DryRun = req.DryRun
 
