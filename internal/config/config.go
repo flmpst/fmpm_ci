@@ -156,7 +156,7 @@ type RunnerTLS struct {
 
 // RunnerOCIConfig selects the OCI runtime used by the runner.
 type RunnerOCIConfig struct {
-	// Runtime is "podman" (default) or "docker".
+	// Runtime is "podman" (default), "docker", "bwrap", "nspawn", or "host" ("local").
 	Runtime string `toml:"runtime"`
 	// PodmanSocket / DockerSocket override the CLI auto-discovery.
 	PodmanSocket string `toml:"podman_socket"`
@@ -443,12 +443,14 @@ func LoadRunner(path string) (*Runner, error) {
 		cfg.OCI.PidsLimit = 512
 	}
 	switch cfg.OCI.Runtime {
-	case "", "podman", "docker":
+	case "", "podman", "docker", "bwrap", "nspawn", "host", "local":
 		if cfg.OCI.Runtime == "" {
 			cfg.OCI.Runtime = "podman"
+		} else if cfg.OCI.Runtime == "local" {
+			cfg.OCI.Runtime = "host"
 		}
 	default:
-		return nil, fmt.Errorf("unsupported oci runtime %q (want podman|docker)", cfg.OCI.Runtime)
+		return nil, fmt.Errorf("unsupported oci runtime %q (want podman|docker|bwrap|nspawn|host)", cfg.OCI.Runtime)
 	}
 	if cfg.OCI.Privileged {
 		return nil, fmt.Errorf("oci.privileged is not supported: build containers are never privileged")
