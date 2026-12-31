@@ -140,6 +140,7 @@ func (s *Server) routes() http.Handler {
 
 			r.Get("/jobs", s.handleListJobs)
 			r.Get("/jobs/{id}", s.handleGetJob)
+			r.Delete("/jobs/{id}", s.handleDeleteJob)
 			r.Post("/jobs/{id}/cancel", s.handleCancelJob)
 			r.Get("/jobs/{id}/logs", s.handleGetLogs)
 			r.Get("/jobs/{id}/logs/stream", s.handleLogStream)

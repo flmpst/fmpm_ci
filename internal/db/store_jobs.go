@@ -368,6 +368,45 @@ func (s *Store) CancelJob(id string) error {
 	return err
 }
 
+// DeleteJob removes a finished job along with its logs and artifact metadata,
+// returning the deleted artifact storage keys so callers can clean up blobs.
+func (s *Store) DeleteJob(id string) ([]string, error) {
+	rows, err := s.DB.Query(`SELECT storage_key FROM job_artifacts WHERE job_id = ?`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var keys []string
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, err
+		}
+		keys = append(keys, k)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	for _, q := range []string{
+		`DELETE FROM job_artifacts WHERE job_id = ?`,
+		`DELETE FROM job_logs WHERE job_id = ?`,
+		`DELETE FROM jobs WHERE id = ?`,
+	} {
+		if _, err := tx.Exec(q, id); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return keys, nil
+}
+
 // ---------- logs ----------
 
 // AppendLogs inserts a batch of log lines. seq values are assigned by the

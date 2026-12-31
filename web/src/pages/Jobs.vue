@@ -1,19 +1,38 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { MAlert, MButton, MCard, MEmptyState, MSelect, MTable } from '@m3ui-vue/m3ui-vue'
+import {
+  MAlert,
+  MButton,
+  MCard,
+  MDialog,
+  MEmptyState,
+  MIconButton,
+  MSelect,
+  MTable,
+  useToast,
+} from '@m3ui-vue/m3ui-vue'
 import StatusChip from '../components/StatusChip.vue'
 import { api, ApiError } from '../api'
 import type { Job, Pipeline } from '../types'
 import { fmtDuration, fmtRelative, shortId } from '../format'
+import { canWrite, state } from '../store'
 
 const router = useRouter()
+const toast = useToast()
 const jobs = ref<Job[]>([])
 const pipelines = ref<Pipeline[]>([])
 const status = ref('')
 const loading = ref(true)
 const error = ref('')
+const toDelete = ref<Job | null>(null)
+const deleting = ref(false)
 let timer: number | undefined
+
+const terminalStates = new Set(['success', 'failed', 'cancelled', 'timeout', 'lost'])
+function isTerminal(s: string) {
+  return terminalStates.has(s)
+}
 
 const statusOptions = [
   { label: 'All states', value: '' },
@@ -37,6 +56,7 @@ const rows = computed<Record<string, unknown>[]>(() =>
     runner: j.runner_id ? shortId(j.runner_id) : '—',
     created_at: j.created_at,
     duration: j.duration_seconds,
+    raw: j,
   })),
 )
 
@@ -75,6 +95,21 @@ onUnmounted(() => window.clearInterval(timer))
 
 async function onStatusChange() {
   await load(true)
+}
+
+async function remove() {
+  if (!toDelete.value) return
+  deleting.value = true
+  try {
+    await api.del('/api/v1/jobs/' + toDelete.value.id)
+    toDelete.value = null
+    toast.success('Build deleted')
+    await load(false)
+  } catch (err) {
+    error.value = err instanceof ApiError ? err.message : String(err)
+  } finally {
+    deleting.value = false
+  }
 }
 </script>
 
@@ -115,6 +150,14 @@ async function onStatusChange() {
         <template #cell-runner="{ row }">
           <span class="mono text-xs">{{ row.runner }}</span>
         </template>
+        <template #row-actions="{ row }">
+          <MIconButton
+            v-if="isTerminal(String(row.status)) && canWrite(state.user?.role)"
+            icon="delete"
+            label="Delete"
+            @click.stop="toDelete = row.raw as Job"
+          />
+        </template>
       </MTable>
       <MEmptyState
         v-else-if="!loading"
@@ -127,5 +170,16 @@ async function onStatusChange() {
         </template>
       </MEmptyState>
     </MCard>
+
+    <MDialog :model-value="Boolean(toDelete)" title="Delete build?" @update:model-value="toDelete = null">
+      <p class="text-sm">
+        Delete build <strong class="mono">{{ toDelete ? shortId(toDelete.id, 12) : '' }}</strong> along with its logs
+        and artifacts? This cannot be undone.
+      </p>
+      <template #actions>
+        <MButton variant="text" @click="toDelete = null">Cancel</MButton>
+        <MButton variant="filled" color="error" :loading="deleting" @click="remove">Delete</MButton>
+      </template>
+    </MDialog>
   </div>
 </template>
