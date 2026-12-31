@@ -466,7 +466,11 @@ func (r *Runner) executeJob(ctx context.Context, spec *runnerproto.JobSpec) {
 		}
 	}
 	for _, st := range stages {
-		steps = append(steps, buildStep{Name: st.Name, Command: st.Command})
+		stepDir := workspace(srcDir)
+		if target.OutOfTree && st.Name != "prepare" {
+			stepDir = workspace(buildDir)
+		}
+		steps = append(steps, buildStep{Name: st.Name, Command: st.Command, Workdir: stepDir})
 		logBuf.Add(st.Name, "info", st.Command)
 	}
 	if wantsFLPArtifact(spec.Artifacts) {
