@@ -48,6 +48,7 @@ type Server struct {
 	login     *loginLimiter
 	now       func() time.Time
 	setupMu   sync.Mutex
+	repoMu    sync.Mutex
 }
 
 // New builds the API server. webFS may be nil during tests; when set it

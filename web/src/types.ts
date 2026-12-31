@@ -140,6 +140,8 @@ export interface SettingsData {
   version: string
   lease_seconds: number
   heartbeat_seconds: number
+  repo_publish_dir?: string
+  repo_index_command?: string
 }
 
 export interface StorageData {

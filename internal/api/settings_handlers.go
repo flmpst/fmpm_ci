@@ -2,6 +2,8 @@ package api
 
 import (
 	"net/http"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"forgeci/internal/db"
@@ -16,11 +18,15 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		"version":               Version,
 		"lease_seconds":         s.cfg.Scheduler.LeaseSeconds,
 		"heartbeat_seconds":     s.cfg.Scheduler.HeartbeatSeconds,
+		"repo_publish_dir":      s.repoPublishDir(),
+		"repo_index_command":    s.repoIndexCommand(),
 	})
 }
 
 type settingsRequest struct {
-	BuiltinLoginEnabled *bool `json:"builtin_login_enabled"`
+	BuiltinLoginEnabled *bool   `json:"builtin_login_enabled"`
+	RepoPublishDir      *string `json:"repo_publish_dir"`
+	RepoIndexCommand    *string `json:"repo_index_command"`
 }
 
 func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
@@ -54,9 +60,33 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.RepoPublishDir != nil {
+		dir := strings.TrimSpace(*req.RepoPublishDir)
+		if dir != "" && (!filepath.IsAbs(dir) || strings.ContainsRune(dir, 0)) {
+			writeError(w, http.StatusUnprocessableEntity, "repo_publish_dir must be an absolute path")
+			return
+		}
+		if err := s.store.SetSetting(settingRepoPublishDir, dir); err != nil {
+			writeError(w, http.StatusInternalServerError, "save setting: %v", err)
+			return
+		}
+	}
+	if req.RepoIndexCommand != nil {
+		cmd := strings.TrimSpace(*req.RepoIndexCommand)
+		if len(cmd) > 4096 || strings.ContainsRune(cmd, 0) {
+			writeError(w, http.StatusUnprocessableEntity, "repo_index_command must be at most 4096 bytes")
+			return
+		}
+		if err := s.store.SetSetting(settingRepoIndexCommand, cmd); err != nil {
+			writeError(w, http.StatusInternalServerError, "save setting: %v", err)
+			return
+		}
+	}
 	s.log.Info("settings updated", "by", u.Username)
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"builtin_login_enabled": s.builtinEnabled(),
+		"repo_publish_dir":      s.repoPublishDir(),
+		"repo_index_command":    s.repoIndexCommand(),
 	})
 }
 
