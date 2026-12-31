@@ -53,8 +53,19 @@ mirrors = ["__FORGECI_REPO_URL__"]
 REPOEOF
     sed -i "s|__FORGECI_REPO_URL__|${FORGECI_REPO_URL}|g" /etc/fmpm/repos.d/forgeci.toml
   fi
-  fmpm update
-  fmpm install -y --force-online %[1]s
+  installed=$(fmpm list 2>/dev/null | awk '{print $1}' | cut -d: -f1 | sort -u)
+  missing=""
+  for pkg in %[1]s; do
+    if ! printf '%%s\n' "$installed" | grep -Fxq "$pkg"; then
+      missing="$missing $pkg"
+    fi
+  done
+  if [ -z "$missing" ]; then
+    echo "forgeci: all build dependencies already installed"
+  else
+    fmpm update
+    fmpm install -y --force-online $missing
+  fi
 elif command -v apk >/dev/null 2>&1; then
   apk add --no-cache %[1]s
 elif command -v apt-get >/dev/null 2>&1; then
