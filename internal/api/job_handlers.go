@@ -93,6 +93,36 @@ func (s *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleDeleteJob(w http.ResponseWriter, r *http.Request) {
+	u := currentUser(r)
+	if !writeGated(w, u, rbac.PermCancel) {
+		return
+	}
+	job, err := s.store.GetJob(chiURLParam(r, "id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "job not found")
+		return
+	}
+	if !db.TerminalStates[job.Status] {
+		writeError(w, http.StatusConflict, "cannot delete an active job (%s); cancel it first", job.Status)
+		return
+	}
+	keys, err := s.store.DeleteJob(job.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "delete job: %v", err)
+		return
+	}
+	for _, k := range keys {
+		if err := s.artifacts.Delete(r.Context(), k); err != nil {
+			s.log.Warn("artifact blob delete failed", "job", job.ID, "key", k, "err", err)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status": "deleted",
+		"id":     job.ID,
+	})
+}
+
 // handleGetLogs returns persisted log lines after a sequence number.
 func (s *Server) handleGetLogs(w http.ResponseWriter, r *http.Request) {
 	id := chiURLParam(r, "id")
