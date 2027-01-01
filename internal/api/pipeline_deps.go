@@ -20,8 +20,18 @@ import (
 )
 
 type runDepsRequest struct {
-	SkipPublished *bool `json:"skip_published"`
-	DryRun        bool  `json:"dry_run"`
+	SkipPublished  *bool `json:"skip_published"`
+	IncludeRunDeps bool  `json:"include_run_deps"`
+	DryRun         bool  `json:"dry_run"`
+}
+
+func hasRecipeTag(tags []string, want string) bool {
+	for _, t := range tags {
+		if strings.EqualFold(strings.TrimSpace(t), want) {
+			return true
+		}
+	}
+	return false
 }
 
 type depChainPlanItem struct {
@@ -128,7 +138,7 @@ func extractFlpPkgName(filename string) string {
 	return ""
 }
 
-func (s *Server) planDepWaves(target *db.Pipeline, skipPublished bool) (*depChainPlan, map[string]*db.Pipeline, [][]*db.Pipeline, error) {
+func (s *Server) planDepWaves(target *db.Pipeline, skipPublished, includeRunDeps bool) (*depChainPlan, map[string]*db.Pipeline, [][]*db.Pipeline, error) {
 	allRecipes, err := s.store.ListRecipes()
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("list recipes: %w", err)
@@ -166,7 +176,7 @@ func (s *Server) planDepWaves(target *db.Pipeline, skipPublished bool) (*depChai
 	}
 
 	depsCache := map[string][]string{}
-	getBuildDeps := func(rec *db.Recipe) []string {
+	getDeps := func(rec *db.Recipe) []string {
 		if d, ok := depsCache[rec.ID]; ok {
 			return d
 		}
@@ -175,8 +185,23 @@ func (s *Server) planDepWaves(target *db.Pipeline, skipPublished bool) (*depChai
 			depsCache[rec.ID] = nil
 			return nil
 		}
-		depsCache[rec.ID] = parsed.Depends.Build
-		return parsed.Depends.Build
+		out := make([]string, 0, len(parsed.Depends.Build))
+		seen := map[string]bool{}
+		appendUnique := func(items []string) {
+			for _, item := range items {
+				if item == "" || seen[item] {
+					continue
+				}
+				seen[item] = true
+				out = append(out, item)
+			}
+		}
+		appendUnique(parsed.Depends.Build)
+		if includeRunDeps || hasRecipeTag(parsed.Package.Tags, "meta") {
+			appendUnique(parsed.Depends.Run)
+		}
+		depsCache[rec.ID] = out
+		return out
 	}
 
 	visited := map[string]bool{}
@@ -222,7 +247,7 @@ func (s *Server) planDepWaves(target *db.Pipeline, skipPublished bool) (*depChai
 
 		visiting[name] = true
 		maxDepWave := -1
-		for _, dep := range getBuildDeps(rec) {
+		for _, dep := range getDeps(rec) {
 			if dep == name {
 				cycleSet[name] = true
 				continue
@@ -322,7 +347,7 @@ func (s *Server) handleRunPipelineWithDeps(w http.ResponseWriter, r *http.Reques
 		skipPublished = *req.SkipPublished
 	}
 
-	plan, _, wavePipes, err := s.planDepWaves(p, skipPublished)
+	plan, _, wavePipes, err := s.planDepWaves(p, skipPublished, req.IncludeRunDeps)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "plan dependencies: %v", err)
 		return
