@@ -87,6 +87,7 @@ const selectedRecipeIds = ref<string[]>([])
 const depChains = ref<DepChainStatus[]>([])
 const depTarget = ref<Pipeline | null>(null)
 const depSkipPublished = ref(true)
+const depIncludeRunDeps = ref(false)
 const depPlan = ref<DepChainPlan | null>(null)
 const depLoading = ref(false)
 const depStarting = ref(false)
@@ -191,7 +192,7 @@ async function previewRunDeps() {
   try {
     const resp = await api.post<{ dry_run: boolean; plan: DepChainPlan }>(
       `/api/v1/pipelines/${depTarget.value.id}/run-deps`,
-      { skip_published: depSkipPublished.value, dry_run: true },
+      { skip_published: depSkipPublished.value, include_run_deps: depIncludeRunDeps.value, dry_run: true },
     )
     depPlan.value = resp.plan
   } catch (err) {
@@ -208,7 +209,7 @@ async function startRunDeps() {
   try {
     const resp = await api.post<{ chain: DepChainStatus; plan: DepChainPlan }>(
       `/api/v1/pipelines/${depTarget.value.id}/run-deps`,
-      { skip_published: depSkipPublished.value, dry_run: false },
+      { skip_published: depSkipPublished.value, include_run_deps: depIncludeRunDeps.value, dry_run: false },
     )
     toast.success(`Started dependency chain for ${resp.plan.target} (${resp.plan.total} package(s), ${resp.plan.waves.length} wave(s))`)
     depTarget.value = null
@@ -511,12 +512,19 @@ async function remove() {
         <MAlert v-if="depError" type="error" :title="depError" closeable @close="depError = ''" />
         <p class="text-sm">
           Target: <strong class="mono">{{ depTarget?.name }}</strong>. ForgeCI resolves <code>[depends].build</code>
+          (plus <code>[depends].run</code> for <code>meta</code>-tagged recipes or when toggled below)
           recursively, builds wave by wave, waits for each wave to publish to <code>/repo/</code>, and stops on failure.
         </p>
         <MSwitch
           v-model="depSkipPublished"
           label="Skip already published (.flp)"
           description="Packages already present in the configured repository publish directory are skipped."
+          @update:model-value="previewRunDeps"
+        />
+        <MSwitch
+          v-model="depIncludeRunDeps"
+          label="Include runtime dependencies"
+          description="Also walk [depends].run (recipes tagged 'meta' are always expanded)."
           @update:model-value="previewRunDeps"
         />
         <div v-if="depLoading" class="muted text-sm">Calculating dependency waves…</div>
