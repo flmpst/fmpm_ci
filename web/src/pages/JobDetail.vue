@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   MAlert,
@@ -32,7 +32,7 @@ const recipe = ref<{ id: string; name: string; version: string } | null>(null)
 const pipeline = ref<{ id: string; name: string } | null>(null)
 const runner = ref<{ id: string; name: string } | null>(null)
 const artifacts = ref<Artifact[]>([])
-const lines = ref<JobLog[]>([])
+const lines = shallowRef<JobLog[]>([])
 const loading = ref(true)
 const error = ref('')
 const cancelling = ref(false)
@@ -43,9 +43,9 @@ const live = ref(false)
 const streamDone = ref(false)
 const rerunning = ref(false)
 
-const MAX_LOG_LINES = 5000
+const MAX_LOG_LINES = 2000
 const totalLines = ref(0)
-const seenSeq = new Set<number>()
+let maxSeq = 0
 let pendingLines: JobLog[] = []
 let flushTimer: number | undefined
 let closeStream: (() => void) | null = null
@@ -105,12 +105,14 @@ function startStream() {
   const lastSeq = lines.value.length ? lines.value[lines.value.length - 1].seq : 0
   closeStream = openLogStream(id.value, lastSeq, {
     onLine(line) {
-      if (line.seq && seenSeq.has(line.seq)) return
-      if (line.seq) seenSeq.add(line.seq)
+      if (line.seq) {
+        if (line.seq <= maxSeq) return
+        maxSeq = line.seq
+      }
       totalLines.value++
       pendingLines.push(line)
       if (flushTimer === undefined) {
-        flushTimer = window.setTimeout(flushLines, 50)
+        flushTimer = window.setTimeout(flushLines, 150)
       }
     },
     onEnd() {
