@@ -3,7 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import type { JobLog } from '../types'
 import { fmtClock } from '../format'
 
-const DEFAULT_TAIL = 2000
+const DEFAULT_TAIL = 400
 
 const props = defineProps<{ lines: JobLog[]; live?: boolean }>()
 const box = ref<HTMLElement | null>(null)
@@ -48,7 +48,7 @@ watch(() => props.lines.length, scheduleScrollBottom)
       <span>Showing last {{ DEFAULT_TAIL }} of {{ lines.length }} loaded lines (use Download for full log)</span>
       <button type="button" class="text-blue-300 hover:underline" @click="showAll = true">Show all</button>
     </div>
-    <div v-for="(l, i) in visibleLines" :key="l.seq || i" class="log-line" :class="l.level">
+    <div v-for="(l, i) in visibleLines" :key="l.seq || i" v-memo="[l.seq, l.stage, l.level, l.line]" class="log-line" :class="l.level">
       <span class="log-ts">{{ fmtClock(l.ts) }}</span>
       <span class="log-stage">{{ l.stage }}</span>
       <span class="log-text">{{ l.line }}</span>

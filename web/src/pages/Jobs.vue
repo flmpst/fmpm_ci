@@ -152,6 +152,11 @@ async function remove() {
         </template>
         <template #row-actions="{ row }">
           <MIconButton
+            icon="description"
+            label="View logs"
+            @click.stop="router.push('/jobs/' + String(row.id))"
+          />
+          <MIconButton
             v-if="isTerminal(String(row.status)) && canWrite(state.user?.role)"
             icon="delete"
             label="Delete"

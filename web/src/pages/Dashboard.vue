@@ -6,6 +6,7 @@ import {
   MCard,
   MEmptyState,
   MIcon,
+  MIconButton,
   MProgressBar,
   MTable,
   MTopAppBar,
@@ -132,6 +133,13 @@ const stats = computed(() => [
               </template>
               <template #cell-duration="{ row }">
                 <span class="text-sm">{{ fmtDuration(Number(row.duration)) }}</span>
+              </template>
+              <template #row-actions="{ row }">
+                <MIconButton
+                  icon="description"
+                  label="View logs"
+                  @click.stop="open(row)"
+                />
               </template>
             </MTable>
             <MEmptyState
